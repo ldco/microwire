@@ -42,12 +42,13 @@ SYSTEM_PROMPT = (
     "без текста вокруг и без переносов строк. "
     'Схема: {"goal": "...", "out": "...", "must": [], "no": [], '
     '"read": "neutral", "tone": ""}. '
-    "goal — что человек хочет, одна фраза до 120 символов; "
-    "out — что вернуть, одна фраза до 120 символов; "
+    "goal — что человек хочет сделать, 2–6 слов из текста (≤120 символов); "
+    "out — что вернуть, коротко (≤120 символов); "
     "must — массив до 3 обязательных ограничений; "
     "no — массив до 3 запретов; "
     "read — одно слово из neutral|praise|sarcasm|angry|hurry|unclear; "
     "tone — директивы тона через запятую из [a-z_] (например no_fluff,action_first). "
+    "Не выдумывай слова, которых нет в тексте. "
     "Числа не считать. Не придумывай данные. Пояснений не добавлять."
 )
 
@@ -119,6 +120,34 @@ _PROF_RE = _left_boundary_alt(_PROF_PATTERNS)
 _WARM_RE = _word_boundary_alt(_WARM_PATTERNS)
 _URGENT_RE = _word_boundary_alt(_URGENT_PATTERNS)
 
+# A content word for the meaning sanity check: a Unicode letter token of at
+# least 4 letters after lowercasing (SPEC §10.2).
+CONTENT_WORD_MIN = 4
+
+# Fallback goal segmentation / filler stripping (SPEC §10.2).
+_SEGMENT_SPLIT_RE = re.compile(r"[.!?\n]+")
+_LEADING_TOKEN_RE = re.compile(r"^([^\W\d_]+)(?:[\s,:;]+|$)", re.UNICODE)
+# Leading interjections and particles removed from a fallback-goal segment.
+_LEADING_FILLERS = frozenset(
+    {
+        "ну",
+        "а",
+        "и",
+        "о",
+        "эх",
+        "ой",
+        "ох",
+        "ах",
+        "ух",
+        "эй",
+        "ай",
+        "эм",
+        "гм",
+        "кхм",
+    }
+)
+_ELONGATED_VOWELS = frozenset("аэыоиу")
+
 # Unicode letter token (no digits, no underscore).
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 # Two identical letters in a row.
@@ -129,7 +158,6 @@ _LAT_RE = re.compile(r"[A-Za-z]")
 _PUNCT_RE = re.compile(r"[,.;:](?=[^\s\d])")
 _BURST_RE = re.compile(r"!{2,}|\?{2,}")
 _BURST3_RE = re.compile(r"!{3,}|\?{3,}")
-_FIRST_PHRASE_STOP_RE = re.compile(r"[.!?\n]")
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +273,12 @@ def _scale_value(value: float) -> int:
     return max(0, min(100, int(math.floor(value + 0.5))))
 
 
+def _mask_profanity(text: str) -> str:
+    """Replace every PROF match with its first letter + ``***``."""
+
+    return _PROF_RE.sub(lambda match: match.group(0)[0] + "***", text)
+
+
 def _build_quote(text: str) -> str:
     line = ""
     for candidate in text.split("\n"):
@@ -253,8 +287,7 @@ def _build_quote(text: str) -> str:
             break
     line = " ".join(line.split())
     # Mask profanity before truncation so a cut never leaks a profane stem.
-    masked = _PROF_RE.sub(lambda match: match.group(0)[0] + "***", line)
-    return _truncate_at_space(masked, QUOTE_LIMIT)
+    return _truncate_at_space(_mask_profanity(line), QUOTE_LIMIT)
 
 
 def analyze(text: str) -> Analysis:
@@ -363,14 +396,41 @@ def _clean_tone(value: Any) -> str:
     return cleaned
 
 
-def _clean_meaning(raw: Any) -> Optional[Dict[str, Any]]:
-    """Validate and post-process a model meaning dict; None means fallback."""
+def _content_words(text: str) -> "set[str]":
+    """Lowercased Unicode letter tokens of >= 4 letters (punctuation stripped)."""
+
+    return {
+        word.lower()
+        for word in _WORD_RE.findall(text)
+        if len(word) >= CONTENT_WORD_MIN
+    }
+
+
+def _shares_content_word(goal: str, text: str) -> bool:
+    """True when ``goal`` and ``text`` share at least one content word."""
+
+    return bool(_content_words(goal) & _content_words(text))
+
+
+def _clean_meaning(raw: Any, text: str) -> Optional[Dict[str, Any]]:
+    """Validate and post-process a model meaning dict; None means fallback.
+
+    A model meaning is accepted only when ``goal`` is non-empty and shares at
+    least one content word with the human input: a 0.5B model occasionally
+    answers with an unrelated word (e.g. «контроль»), and that must not reach
+    the packet (SPEC §10.2).
+    """
 
     if not isinstance(raw, dict):
         return None
-    goal = _truncate_at_space(_collapse(raw.get("goal")), GOAL_LIMIT)
-    if not goal:
+    raw_goal = _collapse(raw.get("goal"))
+    if not raw_goal:
         return None
+    goal = _truncate_at_space(raw_goal, GOAL_LIMIT)
+    if not _shares_content_word(goal, text):
+        return None
+    # Never emit raw profanity in the goal, even if the model echoed it.
+    goal = _mask_profanity(goal)
     out = _truncate_at_space(_collapse(raw.get("out")), OUT_LIMIT) or "ack"
     return {
         "goal": goal,
@@ -393,16 +453,71 @@ def _meaning_from_cleaned(cleaned: Dict[str, Any]) -> Meaning:
     )
 
 
+def _is_elongated_vowel_interjection(token: str) -> bool:
+    """True for elongated interjections like «ааа», «ыыы», «ооо»."""
+
+    return len(token) >= 2 and all(ch in _ELONGATED_VOWELS for ch in token)
+
+
+def _strip_leading_fillers(segment: str) -> str:
+    """Remove leading interjections/particles; "" if only fillers remain."""
+
+    rest = segment.lstrip()
+    while rest:
+        match = _LEADING_TOKEN_RE.match(rest)
+        if not match:
+            break
+        token = match.group(1).lower()
+        if token not in _LEADING_FILLERS and not _is_elongated_vowel_interjection(
+            token
+        ):
+            break
+        rest = rest[match.end() :].lstrip(" ,;:-")
+    return rest
+
+
 def _first_phrase(text: Any) -> str:
-    """Fallback goal: text up to the first .!?\\n, collapsed, <=120 by space."""
+    """Fallback goal per SPEC §10.2 / TZ-transpiler §5.
+
+    Split the input on ``[.!?\\n]+``; take the first segment with no PROF
+    match (so an angry «Блядь ...!!! Доделай уже наконец» still yields the real
+    request), strip leading interjections/particles, collapse spaces, mask
+    profanity exactly like ``quote:`` and cut at a word boundary to 120 chars.
+    When every segment has profanity, mask and truncate the first usable one.
+    """
 
     normalized = _normalize_text(text)
-    match = _FIRST_PHRASE_STOP_RE.search(normalized)
-    phrase = normalized[: match.start()] if match else normalized
-    phrase = " ".join(phrase.split())
-    if not phrase:
-        phrase = " ".join(normalized.split())
-    return _truncate_at_space(phrase, GOAL_LIMIT)
+    segments = [
+        segment.strip()
+        for segment in _SEGMENT_SPLIT_RE.split(normalized)
+        if segment.strip()
+    ]
+    if not segments:
+        return ""
+    clean_choice: Optional[str] = None
+    profane_choice: Optional[str] = None
+    filler_fallback: Optional[str] = None
+    for segment in segments:
+        stripped = _strip_leading_fillers(segment)
+        if not stripped:
+            if filler_fallback is None:
+                filler_fallback = segment
+            continue
+        if _PROF_RE.search(segment):
+            if profane_choice is None:
+                profane_choice = stripped
+        else:
+            clean_choice = stripped
+            break
+    chosen = (
+        clean_choice
+        or profane_choice
+        or filler_fallback
+        or segments[0]
+    )
+    phrase = _collapse(chosen)
+    phrase = _truncate_at_space(_mask_profanity(phrase), GOAL_LIMIT)
+    return phrase
 
 
 def _fallback_meaning(text: Any) -> Meaning:
@@ -477,7 +592,7 @@ def _meaning_dict_from_model(
 ) -> Optional[Dict[str, Any]]:
     normalized = _normalize_text(text)
     raw = _ollama_chat(normalized, host=host, model=model, timeout=timeout)
-    return _clean_meaning(raw)
+    return _clean_meaning(raw, normalized)
 
 
 def meaning_from_model(
@@ -584,7 +699,7 @@ def transpile(
                 normalized, host=host, model=model, timeout=timeout
             )
         if raw_dict is not None:
-            cleaned = _clean_meaning(raw_dict)
+            cleaned = _clean_meaning(raw_dict, normalized)
 
     if cleaned is not None:
         used_model = True

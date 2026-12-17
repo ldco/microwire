@@ -260,7 +260,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         "!u[ang:0,irr:0,sat:70,frz:15,urg:0]\n"
         "sig: typo,warm\n"
         "quote: о, молодец, то что надо, спассибо\n"
-        "goal: подтвердить результат\n"
+        "goal: принять спассибо\n"
         "out: ack 1line\n"
         "must: коротко; без воды\n"
         "no: не переделывать\n"
@@ -270,7 +270,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
 
     def test_golden_packet(self):
         meaning = {
-            "goal": "подтвердить результат",
+            "goal": "принять спассибо",
             "out": "ack 1line",
             "must": ["коротко", "без воды"],
             "no": ["не переделывать"],
@@ -303,7 +303,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
             "о, молодец, то что надо, спассибо",
             task_id="t88",
             meaning_fn=lambda t: {
-                "goal": "g",
+                "goal": "молодец",
                 "out": "o",
                 "must": ["m"],
                 "no": ["n"],
@@ -329,12 +329,12 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
 
         def meaning_fn(text):
             seen.append(text)
-            return {"goal": "g", "out": "o"}
+            return {"goal": "сделай отчёт", "out": "o"}
 
         result = transpile("сделай отчёт", meaning_fn=meaning_fn)
         self.assertEqual(seen, ["сделай отчёт"])
         self.assertTrue(result.used_model)
-        self.assertEqual(result.packet.fields["goal"], "g")
+        self.assertEqual(result.packet.fields["goal"], "сделай отчёт")
         self.assertEqual(result.packet.fields["out"], "o")
 
     def test_meaning_fn_overrides_network(self):
@@ -344,22 +344,24 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         ):
             result = transpile(
                 "сделай отчёт",
-                meaning_fn=lambda t: {"goal": "g", "out": "o"},
+                meaning_fn=lambda t: {"goal": "сделай отчёт", "out": "o"},
             )
         self.assertTrue(result.used_model)
         self.assertTrue(parse(result.text).ok)
 
     def test_meaning_fn_valid_json_string_accepted(self):
-        payload = json.dumps({"goal": "g", "out": "o"}, ensure_ascii=False)
+        payload = json.dumps(
+            {"goal": "сделай отчёт", "out": "o"}, ensure_ascii=False
+        )
         result = transpile("сделай отчёт", meaning_fn=lambda t: payload)
         self.assertTrue(result.used_model)
-        self.assertEqual(result.packet.fields["goal"], "g")
+        self.assertEqual(result.packet.fields["goal"], "сделай отчёт")
 
     def test_must_no_cleanup_and_limits(self):
         result = transpile(
             "привет",
             meaning_fn=lambda t: {
-                "goal": "g",
+                "goal": "привет",
                 "out": "o",
                 "must": [" a\n b ", "c", "d", "e"],
                 "no": [" x ", 5, "y"],
@@ -373,7 +375,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         long_goal = "слово " * 30
         long_out = "ответ " * 30
         result = transpile(
-            "привет",
+            "слово привет",
             meaning_fn=lambda t: {"goal": long_goal, "out": long_out},
         )
         self.assertLessEqual(len(result.packet.fields["goal"]), 120)
@@ -384,7 +386,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         result = transpile(
             "привет",
             meaning_fn=lambda t: {
-                "goal": "g",
+                "goal": "привет",
                 "out": "o",
                 "read": "SMUG",
                 "tone": "No_Fluff!!!,!! ,action_first?? 123",
@@ -399,14 +401,14 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
     def test_read_vocabulary_is_lowercased(self):
         result = transpile(
             "привет",
-            meaning_fn=lambda t: {"goal": "g", "out": "o", "read": "PraIsE"},
+            meaning_fn=lambda t: {"goal": "привет", "out": "o", "read": "PraIsE"},
         )
         self.assertEqual(result.packet.fields["read"], "praise")
 
     def test_tone_truncated_to_60_chars(self):
         result = transpile(
             "привет",
-            meaning_fn=lambda t: {"goal": "g", "out": "o", "tone": "a" * 100},
+            meaning_fn=lambda t: {"goal": "привет", "out": "o", "tone": "a" * 100},
         )
         self.assertEqual(len(result.packet.fields["tone"]), 60)
 
@@ -536,7 +538,7 @@ class TestModelClient(unittest.TestCase):
                 k.lower(): v for k, v in request.header_items()
             }
             captured["body"] = json.loads(request.data.decode("utf-8"))
-            return chat_response({"goal": "g", "out": "o", "read": "neutral"})
+            return chat_response({"goal": "привет", "out": "o", "read": "neutral"})
 
         with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
             result = transpile(
@@ -573,17 +575,17 @@ class TestModelClient(unittest.TestCase):
 
         def fake_urlopen(request, timeout=None):
             captured["body"] = json.loads(request.data.decode("utf-8"))
-            return chat_response({"goal": "g", "out": "o"})
+            return chat_response({"goal": "привет", "out": "o"})
 
-        long_text = "а " * 1200  # 2400 chars
+        long_text = "привет " * 400  # 2800 chars
         with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
             transpile(long_text)
         user_content = captured["body"]["messages"][1]["content"]
         self.assertLessEqual(len(user_content), 2000)
-        self.assertEqual(user_content, "а " * 999 + "а")
+        self.assertEqual(user_content, "привет " * 284 + "привет")
 
     def test_native_ollama_response_shape(self):
-        inner = {"goal": "g", "out": "o", "must": [], "no": [], "read": "hurry", "tone": ""}
+        inner = {"goal": "привет", "out": "o", "must": [], "no": [], "read": "hurry", "tone": ""}
 
         def fake_urlopen(request, timeout=None):
             return FakeResponse(
@@ -593,7 +595,7 @@ class TestModelClient(unittest.TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
             result = transpile("привет")
         self.assertTrue(result.used_model)
-        self.assertEqual(result.packet.fields["goal"], "g")
+        self.assertEqual(result.packet.fields["goal"], "привет")
         self.assertEqual(result.packet.fields["read"], "hurry")
 
     def test_dirty_model_output_is_post_processed(self):
@@ -639,12 +641,14 @@ class TestModelClient(unittest.TestCase):
             "unclear",
             "no_fluff,action_first",
             "120",
+            "2–6",
+            "Не выдумывай слова",
         ):
             self.assertIn(needle, SYSTEM_PROMPT)
 
     def test_meaning_from_model_success(self):
         inner = {
-            "goal": "g",
+            "goal": "привет",
             "out": "o",
             "must": ["m"],
             "no": ["n"],
@@ -656,7 +660,7 @@ class TestModelClient(unittest.TestCase):
         ):
             meaning = meaning_from_model("привет")
         self.assertIsInstance(meaning, Meaning)
-        self.assertEqual(meaning.goal, "g")
+        self.assertEqual(meaning.goal, "привет")
         self.assertEqual(meaning.out, "o")
         self.assertEqual(meaning.must, ["m"])
         self.assertEqual(meaning.no, ["n"])
@@ -820,6 +824,128 @@ class TestCliTranspile(unittest.TestCase):
         proc = run_cli("--help")
         self.assertEqual(proc.returncode, 0)
         self.assertIn("Microwire protocol engine", proc.stdout)
+
+
+class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
+    """SPEC §10.2: grounded model goal, masked fallback goal selection."""
+
+    ANGRY_TEXT = (
+        "Блядь ну что это за пиздец!!! Доделай уже наконец !!!!!! "
+        "Ааааааа!!!!! Блядь!!!!"
+    )
+
+    def test_garbage_model_goal_rejected_full_fallback(self):
+        garbage = {
+            "goal": "контроль",
+            "out": "сделать",
+            "must": ["быстро"],
+            "no": ["лениться"],
+            "read": "angry",
+            "tone": "no_fluff",
+        }
+        result = transpile(self.ANGRY_TEXT, meaning_fn=lambda t: garbage)
+        self.assertFalse(result.used_model)
+        self.assertIsNone(result.raw_meanings)
+        fields = result.packet.fields
+        self.assertEqual(fields["goal"], "Доделай уже наконец")
+        self.assertIn("Доделай", fields["goal"])
+        self.assertEqual(fields["out"], "ack")
+        for key in ("must", "no", "read", "tone"):
+            self.assertNotIn(key, fields)
+        self.assertIsNone(PROF_CHECK_RE.search(fields["goal"]))
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        parsed = parse(result.text)
+        self.assertTrue(parsed.ok, parsed.errors)
+
+    def test_angry_text_end_to_end_offline(self):
+        result = transpile(self.ANGRY_TEXT, use_model=False)
+        self.assertFalse(result.used_model)
+        fields = result.packet.fields
+        self.assertEqual(fields["goal"], "Доделай уже наконец")
+        self.assertEqual(fields["out"], "ack")
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        # Quote and goal mask profanity; the packet text has no raw profanity.
+        self.assertIn("Б***", fields["quote"])
+        self.assertIn("п***", fields["quote"])
+        self.assertIsNone(PROF_CHECK_RE.search(fields["quote"]))
+        self.assertIsNone(PROF_CHECK_RE.search(fields["goal"]))
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+
+    def test_good_model_goal_sharing_content_word_accepted(self):
+        result = transpile(
+            "сделай отчёт по продажам за неделю",
+            meaning_fn=lambda t: {
+                "goal": "Сделай ОТЧЁТ за неделю",
+                "out": "таблица",
+                "read": "hurry",
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertIsNotNone(result.raw_meanings)
+        self.assertEqual(
+            result.packet.fields["goal"], "Сделай ОТЧЁТ за неделю"
+        )
+
+    def test_good_model_goal_with_punctuation_and_case(self):
+        result = transpile(
+            "Привет! Доделай уже наконец.",
+            meaning_fn=lambda t: {"goal": "«ДОДЕЛАЙ» задачу!", "out": "ack"},
+        )
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["goal"], "«ДОДЕЛАЙ» задачу!")
+
+    def test_model_goal_echoing_profanity_is_masked(self):
+        result = transpile(
+            "пиздец всё сломалось, почини",
+            meaning_fn=lambda t: {"goal": "пиздец почини сломалось", "out": "ack"},
+        )
+        self.assertTrue(result.used_model)
+        goal = result.packet.fields["goal"]
+        self.assertEqual(goal, "п*** почини сломалось")
+        self.assertIsNone(PROF_CHECK_RE.search(goal))
+
+    def test_fallback_all_profane_segments_uses_first_masked(self):
+        result = transpile("Блядь!!! Пиздец!!! Хуйня!!!", use_model=False)
+        goal = result.packet.fields["goal"]
+        self.assertEqual(goal, "Б***")
+        self.assertIsNone(PROF_CHECK_RE.search(goal))
+
+    def test_fallback_single_profane_segment_masks_every_token(self):
+        result = transpile("пиздец, блядь, хуйня", use_model=False)
+        goal = result.packet.fields["goal"]
+        self.assertEqual(goal, "п***, б***, х***")
+        self.assertIsNone(PROF_CHECK_RE.search(goal))
+
+    def test_fallback_strips_leading_interjections(self):
+        cases = (
+            ("Ну, сделай отчёт", "сделай отчёт"),
+            ("А эх, доделай задачу", "доделай задачу"),
+            ("Ааааааа!!! сделай отчёт", "сделай отчёт"),
+            ("ыыы, сделай отчёт", "сделай отчёт"),
+            ("Ой, сделай отчёт", "сделай отчёт"),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                result = transpile(text, use_model=False)
+                self.assertEqual(result.packet.fields["goal"], expected)
+                self.assertTrue(parse(result.text).ok)
+
+    def test_fallback_prefers_first_non_profane_segment(self):
+        result = transpile(
+            "Блядь, ну что это за пиздец!!! Доделай уже наконец !!!!!!",
+            use_model=False,
+        )
+        self.assertEqual(
+            result.packet.fields["goal"], "Доделай уже наконец"
+        )
+
+    def test_fallback_goal_120_cap_at_word_boundary_after_profane_segment(self):
+        text = "Блядь! " + " ".join(["слово"] * 50) + ". Потом"
+        result = transpile(text, use_model=False)
+        goal = result.packet.fields["goal"]
+        self.assertLessEqual(len(goal), 120)
+        self.assertEqual(goal, " ".join(["слово"] * 20))
+        self.assertEqual(goal, goal.strip())
 
 
 class TestOllamaLive(unittest.TestCase):
