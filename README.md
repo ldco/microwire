@@ -11,14 +11,17 @@ A tiny text wire protocol for LLM-to-LLM agent messages. Spec is in Russian
 
 - `SPEC.md` — канон v1 (принципы, заголовок, операторы, режимы, payload, `@tbl`,
   коды ошибок).
-- `tools/mw-check.py` — валидатор пакетов (stdlib, Python 3.9+).
+- `microwire/` — движок протокола: parser, serializer, policy, refs, CLI
+  (stdlib, Python 3.9+).
+- `docs/TZ-engine.md` — ТЗ движка.
 - `examples/` — валидные пакеты всех типов.
-- `tests/` — тесты валидатора.
+- `tests/` — тесты движка (unittest).
 
 ## Быстрый старт
 
 ```bash
-python3 tools/mw-check.py examples/*.mw --root .
+python3 -m microwire check examples/*.mw --root .
+python3 -m microwire fmt examples/TASK.mw
 python3 -m unittest discover -s tests -v
 ```
 

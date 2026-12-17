@@ -1,0 +1,4 @@
+@H v1 sub:auth->orch #t14.1 NEED ^1 ~min
+sum: exp check ok; bug in clock skew config
+ref: @env:JWT_SKEW_SEC
+ask: allow 60s skew or fix server ntp?

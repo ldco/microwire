@@ -1,0 +1,4 @@
+@H v1 orch->sub:auth #t14.1 CTX ^2 ~std
+in: @art:context_bundle_7
+goal: add tokenizer constraints to the task context
+sum: use 4 chars per token estimate; no raw dumps

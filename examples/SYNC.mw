@@ -1,0 +1,2 @@
+@H v1 p:a<>p:b #t42 SYNC ^3 ~min
+sum: progress 50%; waiting on schema decision
