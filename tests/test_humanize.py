@@ -19,6 +19,14 @@ from microwire import (
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def strip_eol(text: str) -> str:
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n") or text.endswith("\r"):
+        return text[:-1]
+    return text
+
+
 def run_cli(*args: str, input_text=None):
     return subprocess.run(
         [sys.executable, "-m", "microwire", *args],
@@ -31,7 +39,7 @@ def run_cli(*args: str, input_text=None):
 
 class TestHumanize(unittest.TestCase):
     def test_task_example_contains_goal_and_out(self):
-        result = parse((ROOT / "examples" / "TASK.mw").read_text(encoding="utf-8"))
+        result = parse(strip_eol((ROOT / "examples" / "TASK.mw").read_text(encoding="utf-8")))
         self.assertTrue(result.ok, result.errors)
         assert result.packet is not None
         text = humanize(result.packet)
@@ -155,7 +163,7 @@ class TestHumanize(unittest.TestCase):
             self.assertIn(token, text)
 
     def test_generic_packet_includes_must_and_table(self):
-        result = parse((ROOT / "examples" / "OK.mw").read_text(encoding="utf-8"))
+        result = parse(strip_eol((ROOT / "examples" / "OK.mw").read_text(encoding="utf-8")))
         self.assertTrue(result.ok, result.errors)
         assert result.packet is not None
         text = humanize(result.packet)

@@ -61,9 +61,6 @@ SYSTEM_PROMPT = (
     "Числа не считать. Не придумывай данные. Пояснений не добавлять."
 )
 
-# Body field order emitted by the transpiler (SPEC §10.3, TZ-transpiler §6).
-_FIELD_ORDER = ("sig", "quote", "goal", "out", "must", "no", "read", "tone")
-
 # Deterministic tone directive derived from ``read:`` when the model gave none
 # (SPEC §10.2). Empty mapping -> tone omitted.
 _TONE_BY_READ = {
@@ -822,12 +819,6 @@ def meaning_from_model(
 # ---------------------------------------------------------------------------
 
 
-def _order_transpile_text(serialized: str) -> str:
-    """v1.2.1 output is one canonical line; serializer already orders fields."""
-
-    return serialized
-
-
 def _normalize_meaning_input(raw: Any) -> Optional[Dict[str, Any]]:
     """Accept a dict (or a JSON object string) from an injected meaning_fn."""
 
@@ -935,8 +926,10 @@ def transpile(
     )
     packet = WirePacket(header=header, fields=fields, human=dict(analysis.scales))
     # MW v1.2.1 is a single canonical line with an explicit ``@H=1`` header.
-    result_text = _order_transpile_text(serialize(packet))
-    parsed = parse(result_text)
+    # ``serialize`` returns the file text (one trailing line terminator), but
+    # ``parse`` validates the packet body itself and rejects ANY newline.
+    result_text = serialize(packet)
+    parsed = parse(result_text[:-1] if result_text.endswith("\n") else result_text)
     if not parsed.ok or parsed.packet is None:
         raise RuntimeError(
             "invalid transpiled packet: {0}".format("; ".join(parsed.errors))

@@ -831,18 +831,19 @@ def check_stale(
 # ---------------------------------------------------------------------------
 
 
-def _strip_single_trailing_newline(raw: str) -> str:
-    if raw.endswith("\r\n"):
-        line = raw[:-2]
-    elif raw.endswith("\n") or raw.endswith("\r"):
-        line = raw[:-1]
-    else:
-        line = raw
-    if "\n" in line or "\r" in line:
+def _reject_newlines(raw: str) -> str:
+    """MW v1.2.1 packets are exactly one physical line (SPEC §1).
+
+    Any CR/LF in the raw packet body — including a trailing newline — is an
+    ``E_PARSE``. File-reading callers (CLI ``check``/``fmt``/``thread``/``m2h``)
+    strip the single final line terminator before calling :func:`parse`.
+    """
+
+    if "\n" in raw or "\r" in raw:
         raise ParseError(
             "newlines (\\n, \\r\\n, \\r) are forbidden in a packet: one packet = one physical line"
         )
-    return line
+    return raw
 
 
 def _estimate_tokens(text: str) -> int:
@@ -1000,7 +1001,7 @@ def parse(
             return _fail(raw, errors, warnings)
 
     try:
-        line = _strip_single_trailing_newline(raw)
+        line = _reject_newlines(raw)
         segments = _scan_and_split_fields(line)
         header = _parse_header(segments)
     except WireError as exc:
@@ -1097,9 +1098,20 @@ def parse(
     if header.op == "TASK" and not has("goal"):
         errors.append(format_issue(E_MISSING, "TASK requires goal="))
 
-    if fields.get("only_input_data") == "1" and not has("in"):
+    # Mandatory ``in=`` rule (SPEC §3): a reference is required when the packet
+    # forbids outside context (top-level ``only_input_data=1``) and for
+    # agent-to-agent context updates (``op=CTX`` with ``d=m>m``). Human-facing
+    # ``d=h>m`` responses are exempt. The §7 exemplar passes: its
+    # ``only_input_data=1`` lives inside ``must=`` (not a top-level field) and
+    # its op is TASK.
+    no_input_ref = not has("in")
+    if fields.get("only_input_data") == "1" and no_input_ref:
         errors.append(
             format_issue(E_MISSING, "only_input_data=1 requires in= input reference")
+        )
+    elif header.op == "CTX" and header.dir_mode != "h>m" and no_input_ref:
+        errors.append(
+            format_issue(E_MISSING, "op=CTX requires in= context reference")
         )
 
     if header.op == "ERR":

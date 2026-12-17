@@ -17,6 +17,14 @@ from microwire.types import KNOWN_KEYS
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def strip_eol(text: str) -> str:
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n") or text.endswith("\r"):
+        return text[:-1]
+    return text
+
+
 class TestAgentProfileCard(unittest.TestCase):
     def test_card_keys_are_known(self):
         for key in ("agent", "tier", "tables"):
@@ -67,7 +75,7 @@ class TestAgentProfileCard(unittest.TestCase):
             with self.subTest(profile=profile):
                 packet = profile_to_packet(profile)
                 rendered = serialize(packet)
-                result = parse(rendered)
+                result = parse(strip_eol(rendered))
                 self.assertTrue(result.ok, result.errors)
                 assert result.packet is not None
                 self.assertFalse(result.used_fallback)
@@ -75,7 +83,7 @@ class TestAgentProfileCard(unittest.TestCase):
 
     def test_card_parses_as_valid_packet(self):
         packet = profile_to_packet(AgentProfile(id="sub:auth", tier="weak", max_safe_tokens=90))
-        result = parse(serialize(packet))
+        result = parse(strip_eol(serialize(packet)))
         self.assertTrue(result.ok, result.errors)
         assert result.packet is not None
         self.assertFalse(any(w.startswith("W_UNKNOWN:") for w in result.warnings), result.warnings)

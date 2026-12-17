@@ -41,9 +41,19 @@ def split_issue(issue: str) -> Tuple[str, str, int]:
     return code, message, line
 
 
+def _strip_file_terminator(text: str) -> str:
+    """Strip at most one final line terminator (file transport convention)."""
+
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n") or text.endswith("\r"):
+        return text[:-1]
+    return text
+
+
 def _read_text(path: str) -> str:
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        return fh.read()
+        return _strip_file_terminator(fh.read())
 
 
 def _result_to_json(path: str, result: Any) -> Dict[str, Any]:
@@ -183,7 +193,7 @@ def _cmd_m2h(args: argparse.Namespace) -> int:
     """Render a packet as human-readable Russian text (m>h untranspile)."""
 
     if args.file == "-":
-        text = sys.stdin.read()
+        text = _strip_file_terminator(sys.stdin.read())
     else:
         try:
             text = _read_text(args.file)

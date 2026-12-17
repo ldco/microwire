@@ -15,6 +15,7 @@ from microwire import (
     E_PARSE,
     E_SCHEMA,
     E_STALE,
+    WireHeader,
     WirePacket,
     WireTable,
     apply_deltas,
@@ -27,6 +28,16 @@ from microwire import (
 ROOT = Path(__file__).resolve().parent.parent
 
 HDR = "@H=1|f=orch|t=sub:a|id=t1|op={op}|p=2|m=std|d=m>m"
+
+
+def strip_eol(text: str) -> str:
+    """Strip at most one final line terminator (file/CLI transport only)."""
+
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n") or text.endswith("\r"):
+        return text[:-1]
+    return text
 
 
 def hdr(op: str = "TASK", **overrides: str) -> str:
@@ -99,7 +110,7 @@ class TestSpecExemplar(unittest.TestCase):
         formatted = serialize(packet)
         self.assertEqual(len(formatted.splitlines()), 1)
         self.assertTrue(formatted.endswith("\n"))
-        reparsed = assert_ok(self, formatted)
+        reparsed = assert_ok(self, strip_eol(formatted))
         self.assertEqual(reparsed.fields, packet.fields)
         self.assertEqual(reparsed.tables, packet.tables)
         self.assertEqual(serialize(reparsed), formatted)
@@ -116,7 +127,7 @@ class TestPositiveWireFormat(unittest.TestCase):
     def test_all_operators(self):
         cases = {
             "TASK": hdr("TASK") + "|goal=g",
-            "CTX": hdr("CTX") + "|sum=x",
+            "CTX": hdr("CTX") + "|sum=x|in=@file:ctx.md",
             "ABORT": hdr("ABORT") + "|sum=x",
             "OK": hdr("OK") + "|sum=done",
             "ERR": hdr("ERR", f="sub:a", t="orch") + "|err=E_SCHEMA|msg=bad",
@@ -154,7 +165,7 @@ class TestPositiveWireFormat(unittest.TestCase):
     def test_table_column_types_and_deltas(self):
         text = (
             hdr("CTX")
-            + "|goal=g|@tbl=reqs(id,prio:enum(P0|P1|P2),n:num,ok:bool,note)"
+            + "|in=@file:ctx.md|goal=g|@tbl=reqs(id,prio:enum(P0|P1|P2),n:num,ok:bool,note)"
             '//R01,P0,1,true,"a,b"//R02,P1,2,false,"x//y"'
             "//+R03,P2,3,true,plain"
             "//~R02.n=9"
@@ -170,7 +181,7 @@ class TestPositiveWireFormat(unittest.TestCase):
             table.deltas,
             ["+R03,P2,3,true,plain", "~R02.n=9", "~R02.ok=true", "-R01"],
         )
-        reparsed = assert_ok(self, serialize(packet))
+        reparsed = assert_ok(self, strip_eol(serialize(packet)))
         rt_table = reparsed.tables[0]
         self.assertEqual(rt_table.columns, table.columns)
         self.assertEqual(rt_table.column_types, table.column_types)
@@ -179,7 +190,7 @@ class TestPositiveWireFormat(unittest.TestCase):
     def test_table_row_with_quotes_and_separators(self):
         text = (
             hdr("CTX")
-            + "|goal=g|@tbl=t(id,text)//R1,"
+            + "|in=@file:ctx.md|goal=g|@tbl=t(id,text)//R1,"
             + '"say \\"hi\\" and ""yo"", a|b//c"'
         )
         table = assert_ok(self, text).tables[0]
@@ -188,7 +199,7 @@ class TestPositiveWireFormat(unittest.TestCase):
     def test_deltas_apply_immutably(self):
         base_packet = assert_ok(
             self,
-            hdr("CTX") + '|goal=g|@tbl=t(id,status:enum(open|done),n:num)//R1,open,1',
+            hdr("CTX") + '|in=@file:ctx.md|goal=g|@tbl=t(id,status:enum(open|done),n:num)//R1,open,1',
         )
         base = base_packet.tables[0]
         before_rows = [list(row) for row in base.rows]
@@ -242,12 +253,69 @@ class TestPositiveWireFormat(unittest.TestCase):
         packet = assert_ok(self, hdr("TASK") + "|goal=g|ctx=c1|ctx_id=c1|ttl=60s")
         self.assertEqual(check_stale(packet), [])
 
+    def test_stale_check_sync_delta_schema_branch(self):
+        base = WireTable(
+            name="reqs",
+            columns=["id", "spec"],
+            rows=[["R01", "a"]],
+            column_types=["str", "str"],
+        )
+        header = WireHeader(
+            from_="orch",
+            to="sub:a",
+            task_id="t1",
+            op="SYNC",
+            priority=2,
+            mode="std",
+            dir_mode="m>m",
+        )
+        synced = WirePacket(
+            header=header,
+            tables=[
+                WireTable(
+                    name="reqs",
+                    columns=["id", "spec"],
+                    rows=[["R01", "a"]],
+                    column_types=["str", "str"],
+                    deltas=["+R02,b"],
+                )
+            ],
+        )
+        self.assertEqual(check_stale(synced, base_tables={"reqs": base}), [])
+        self.assertTrue(
+            any(issue.startswith(E_STALE + ":") for issue in check_stale(synced)),
+            check_stale(synced),
+        )
+
+        unknown = WirePacket(
+            header=header,
+            tables=[
+                WireTable(
+                    name="unknown",
+                    columns=[],
+                    rows=[],
+                    column_types=[],
+                    deltas=["+R01,a"],
+                )
+            ],
+        )
+        self.assertTrue(
+            any(issue.startswith(E_STALE + ":") for issue in check_stale(unknown))
+        )
+
 
 class TestErrorCodes(unittest.TestCase):
     def test_e_parse_newline_forbidden(self):
         assert_error(self, hdr("TASK") + "|goal=g\n|out=x\n", E_PARSE)
         assert_error(self, hdr("TASK") + "|goal=g|out=x\r\ny", E_PARSE)
         assert_error(self, hdr("TASK") + "|goal=g|out=x\n\n", E_PARSE)
+        assert_ok(self, hdr("TASK") + "|goal=g")
+
+    def test_e_parse_trailing_newline_rejected(self):
+        # parse() accepts only the packet line; any trailing terminator is E_PARSE.
+        for suffix in ("\n", "\r\n", "\r"):
+            with self.subTest(suffix=repr(suffix)):
+                assert_error(self, hdr("TASK") + "|goal=g" + suffix, E_PARSE)
 
     def test_e_parse_unclosed_quote(self):
         assert_error(self, hdr("TASK") + '|goal="unclosed', E_PARSE)
@@ -321,6 +389,11 @@ class TestErrorCodes(unittest.TestCase):
     def test_e_missing_required_fields(self):
         assert_error(self, hdr("TASK") + "|out=x", E_MISSING)
         assert_error(self, hdr("TASK") + "|only_input_data=1|goal=g", E_MISSING)
+        # Mandatory in= rule: agent-to-agent CTX requires a context reference.
+        assert_error(self, hdr("CTX") + "|sum=x", E_MISSING)
+        assert_error(self, hdr("CTX") + "|goal=g|@tbl=t(a)//R1", E_MISSING)
+        # d=h>m responses are exempt (human-facing transpiler produces them).
+        assert_ok(self, hdr("CTX", d="h>m") + "|sum=x")
         assert_error(self, hdr("ERR", f="sub:a", t="orch") + "|msg=x", E_MISSING)
         assert_error(self, hdr("ERR", f="sub:a", t="orch") + "|err=E_SCHEMA", E_MISSING)
 
@@ -352,7 +425,7 @@ class TestErrorCodes(unittest.TestCase):
         self.assertEqual(packet.fields["err"], E_MISSING)
         self.assertNotIn("goal", packet.fields)
         serialized = serialize(packet)
-        reparsed = assert_ok(self, serialized)
+        reparsed = assert_ok(self, strip_eol(serialized))
         self.assertEqual(reparsed.header.op, "ERR")
         self.assertEqual(reparsed.header.from_, "bob")
         self.assertEqual(reparsed.header.to, "alice")
@@ -365,7 +438,7 @@ class TestErrorCodes(unittest.TestCase):
         self.assertEqual(err.header.to, "orch")
         self.assertEqual(err.header.mode, "min")
         self.assertEqual(err.fields, {"err": E_SCHEMA, "msg": "bad schema"})
-        assert_ok(self, serialize(err))
+        assert_ok(self, strip_eol(serialize(err)))
 
     def test_err_packet_serializes_and_parses(self):
         result = parse(hdr("TASK") + "|out=x")
@@ -373,7 +446,7 @@ class TestErrorCodes(unittest.TestCase):
         assert result.err_packet is not None
         text = serialize(result.err_packet)
         self.assertEqual(text.count("\n"), 1)
-        packet = assert_ok(self, text)
+        packet = assert_ok(self, strip_eol(text))
         self.assertEqual(packet.header.op, "ERR")
         self.assertEqual(packet.fields["err"], E_MISSING)
 
@@ -407,6 +480,11 @@ class TestCliV121(unittest.TestCase):
             self.assertEqual(budget_proc.returncode, 1)
             self.assertIn(E_BUDGET, budget_proc.stdout)
 
+            double = self._write(d, "double.mw", hdr("TASK") + "|goal=g\n\n")
+            double_proc = run_cli("check", str(double))
+            self.assertEqual(double_proc.returncode, 1)
+            self.assertIn(E_PARSE, double_proc.stdout)
+
     def test_fmt_prints_canonical_single_line_and_fails_invalid(self):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
@@ -420,7 +498,7 @@ class TestCliV121(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual(proc.stdout.count("\n"), 1)
             self.assertTrue(proc.stdout.startswith("@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x"))
-            self.assertTrue(parse(proc.stdout).ok)
+            self.assertTrue(parse(strip_eol(proc.stdout)).ok)
 
             bad = self._write(d, "bad.mw", hdr("TASK") + "|out=x\n")
             bad_proc = run_cli("fmt", str(bad))

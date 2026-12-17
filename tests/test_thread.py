@@ -14,6 +14,18 @@ from microwire.types import E_CLOSED, E_SCHEMA, W_INLINE, W_REF
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def strip_eol(text: str) -> str:
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n") or text.endswith("\r"):
+        return text[:-1]
+    return text
+
+
+def parse_wire(text: str):
+    return parse(strip_eol(text))
+
+
 def run_cli(*args: str):
     return subprocess.run(
         [sys.executable, "-m", "microwire", *args],
@@ -190,7 +202,7 @@ class TestCtxValidation(unittest.TestCase):
                     "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
                     "goal=g|ctx={0}|out=diff\n"
                 ).format(value)
-                result = parse(text)
+                result = parse_wire(text)
                 self.assertTrue(result.ok, result.errors)
                 assert result.packet is not None
                 self.assertEqual(result.packet.fields["ctx"], value)
@@ -204,7 +216,7 @@ class TestCtxValidation(unittest.TestCase):
                     "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
                     "goal=g|ctx={0}|out=diff\n"
                 ).format(formatted)
-                result = parse(text)
+                result = parse_wire(text)
                 self.assertFalse(result.ok, (value, result.errors))
                 self.assertTrue(has_code(result.errors, E_SCHEMA), result.errors)
 
@@ -213,10 +225,10 @@ class TestCtxValidation(unittest.TestCase):
             "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
             "goal=g|ctx=chain_7|out=diff\n"
         )
-        result = parse(text)
+        result = parse_wire(text)
         self.assertTrue(result.ok, result.errors)
         assert result.packet is not None
-        again = parse(serialize(result.packet))
+        again = parse_wire(serialize(result.packet))
         self.assertTrue(again.ok, again.errors)
         assert again.packet is not None
         self.assertEqual(again.packet.fields["ctx"], "chain_7")
@@ -239,7 +251,7 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
         }
         for key, template in cases.items():
             with self.subTest(key=key):
-                result = parse(template.format(long_value))
+                result = parse_wire(template.format(long_value))
                 self.assertTrue(result.ok, result.errors)
                 self.assertTrue(
                     has_code(result.warnings, W_INLINE), (key, result.warnings)
@@ -250,7 +262,7 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
             "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
             "goal=g|out={0}\n".format("x" * 240)
         )
-        result = parse(text)
+        result = parse_wire(text)
         self.assertTrue(result.ok, result.errors)
         self.assertFalse(has_code(result.warnings, W_INLINE), result.warnings)
 
@@ -259,7 +271,7 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
             "@H=1|f=sub:a|t=orch|id=t1|op=OK|p=2|m=min|d=m>m|"
             "sum=done|ref=\"see wiki page 5\"\n"
         )
-        result = parse(text)
+        result = parse_wire(text)
         self.assertTrue(result.ok, result.errors)
         self.assertTrue(has_code(result.warnings, W_REF), result.warnings)
 
@@ -275,7 +287,7 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
                     "@H=1|f=sub:a|t=orch|id=t1|op=OK|p=2|m=min|d=m>m|"
                     "sum=done|ref={0}\n".format(value)
                 )
-                result = parse(text)
+                result = parse_wire(text)
                 self.assertTrue(result.ok, result.errors)
                 self.assertFalse(has_code(result.warnings, W_REF), (value, result.warnings))
 

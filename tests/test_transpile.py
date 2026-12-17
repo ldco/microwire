@@ -36,6 +36,20 @@ from microwire.transpile import (
 
 ROOT = Path(__file__).resolve().parent.parent
 
+
+def strip_eol(text: str) -> str:
+    """Strip at most one final line terminator from file/CLI output."""
+
+    if text.endswith("\r\n"):
+        return text[:-2]
+    if text.endswith("\n") or text.endswith("\r"):
+        return text[:-1]
+    return text
+
+
+def parse_wire(text: str):
+    return parse(strip_eol(text))
+
 PROF_CHECK_RE = re.compile(
     r"(?<!\w)(?:"
     r"бля(?!\w)|бля[дт]\w*"
@@ -336,7 +350,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         self.assertIsInstance(result, TranspileResult)
         self.assertIsInstance(result.packet, WirePacket)
         self.assertTrue(result.used_model)
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
         self.assertEqual(result.text, self.GOLDEN)
         self.assertEqual(result.raw_meanings, meaning)
         self.assertEqual(result.packet.human, result.analysis.scales)
@@ -413,7 +427,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
                 meaning_fn=lambda t: {"goal": "сделай отчёт", "out": "o"},
             )
         self.assertTrue(result.used_model)
-        self.assertTrue(parse(result.text).ok)
+        self.assertTrue(parse_wire(result.text).ok)
 
     def test_meaning_fn_valid_json_string_accepted(self):
         payload = json.dumps(
@@ -522,7 +536,7 @@ class TestTranspileFallback(unittest.TestCase):
                 self.assertFalse(result.used_model)
                 self.assertIsNone(result.raw_meanings)
                 self.assertEqual(result.text, self.FALLBACK_TEXT)
-                self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+                self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
                 fields = result.packet.fields
                 self.assertEqual(fields["goal"], "сделай отчёт")
                 self.assertEqual(fields["out"], "ack")
@@ -536,7 +550,7 @@ class TestTranspileFallback(unittest.TestCase):
 
         result = transpile("сделай отчёт", meaning_fn=boom)
         self.assertFalse(result.used_model)
-        self.assertTrue(parse(result.text).ok)
+        self.assertTrue(parse_wire(result.text).ok)
         self.assertEqual(result.packet.fields["goal"], "сделай отчёт")
         self.assertEqual(result.packet.fields["out"], "ack")
 
@@ -548,7 +562,7 @@ class TestTranspileFallback(unittest.TestCase):
             result = transpile("сделай отчёт", use_model=False)
         self.assertFalse(result.used_model)
         self.assertIsNone(result.raw_meanings)
-        self.assertTrue(parse(result.text).ok)
+        self.assertTrue(parse_wire(result.text).ok)
         self.assertEqual(result.packet.fields["goal"], "сделай отчёт")
         self.assertEqual(result.packet.fields["out"], "ack")
 
@@ -587,7 +601,7 @@ class TestTranspileFallback(unittest.TestCase):
                     result = transpile("Сделай отчёт. И ещё")
                 self.assertFalse(result.used_model)
                 self.assertIsNone(result.raw_meanings)
-                self.assertTrue(parse(result.text).ok)
+                self.assertTrue(parse_wire(result.text).ok)
                 self.assertEqual(result.packet.fields["goal"], "Сделай отчёт")
                 self.assertEqual(result.packet.fields["out"], "ack")
                 self.assertEqual(result.packet.fields["read"], "neutral")
@@ -791,7 +805,7 @@ class TestTranspileOptions(unittest.TestCase):
             mode="safe",
             use_model=False,
         )
-        self.assertTrue(parse(result.text).ok)
+        self.assertTrue(parse_wire(result.text).ok)
         header = result.packet.header
         self.assertEqual(header.from_, "alice")
         self.assertEqual(header.to, "bob")
@@ -841,7 +855,7 @@ class TestCliTranspile(unittest.TestCase):
         self.assertIn("out=ack", proc.stdout)
         self.assertIn("read=neutral", proc.stdout)
         self.assertNotIn("quote=", proc.stdout)
-        self.assertTrue(parse(proc.stdout).ok)
+        self.assertTrue(parse_wire(proc.stdout).ok)
 
     def test_cli_with_quote_flag(self):
         proc = run_cli(
@@ -860,7 +874,7 @@ class TestCliTranspile(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn('quote="ты что, б***, сделал?"', proc.stdout)
         self.assertIsNone(PROF_CHECK_RE.search(proc.stdout))
-        self.assertTrue(parse(proc.stdout).ok)
+        self.assertTrue(parse_wire(proc.stdout).ok)
 
     def test_cli_default_omits_quote_and_raw_text(self):
         proc = run_cli(
@@ -881,7 +895,7 @@ class TestCliTranspile(unittest.TestCase):
         self.assertIn("read=angry", proc.stdout)
         self.assertIn('tone="calm,action_first"', proc.stdout)
         self.assertIsNone(PROF_CHECK_RE.search(proc.stdout))
-        self.assertTrue(parse(proc.stdout).ok)
+        self.assertTrue(parse_wire(proc.stdout).ok)
 
     def test_cli_file_input(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -903,7 +917,7 @@ class TestCliTranspile(unittest.TestCase):
             proc.stdout.startswith("@H=1|f=u|t=hermes|id=t9|op=TASK")
         )
         self.assertIn('sig="typo,warm"', proc.stdout)
-        self.assertTrue(parse(proc.stdout).ok)
+        self.assertTrue(parse_wire(proc.stdout).ok)
 
     def test_cli_missing_file_exit_2(self):
         missing = os.path.join(tempfile.gettempdir(), "microwire-no-such-file.txt")
@@ -963,7 +977,7 @@ class TestCliTranspile(unittest.TestCase):
         self.assertTrue(
             proc.stdout.startswith("@H=1|f=u|t=hermes|id=t3|op=CTX|p=1|m=safe|d=h>m")
         )
-        self.assertTrue(parse(proc.stdout).ok)
+        self.assertTrue(parse_wire(proc.stdout).ok)
 
     def test_cli_parser_description(self):
         proc = run_cli("--help")
@@ -1001,7 +1015,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
             self.assertNotIn(key, fields)
         self.assertIsNone(PROF_CHECK_RE.search(fields["goal"]))
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
-        parsed = parse(result.text)
+        parsed = parse_wire(result.text)
         self.assertTrue(parsed.ok, parsed.errors)
 
     def test_angry_text_end_to_end_offline(self):
@@ -1013,7 +1027,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertEqual(fields["read"], "angry")
         self.assertEqual(fields["tone"], "calm,action_first")
         self.assertNotIn("quote", fields)
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
         self.assertNotIn("Блядь", result.text)
 
@@ -1026,7 +1040,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertIsNone(PROF_CHECK_RE.search(fields["goal"]))
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
         self.assertNotIn("Блядь", result.text)
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_angry_text_exact_default_packet(self):
         result = transpile(self.ANGRY_TEXT, use_model=False)
@@ -1041,7 +1055,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertNotIn("Блядь", result.text)
         self.assertNotIn("пиздец", result.text.lower())
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_english_model_goal_rejected_on_russian_text(self):
         result = transpile(
@@ -1059,7 +1073,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertEqual(fields["read"], "neutral")
         for key in ("must", "no", "tone", "quote"):
             self.assertNotIn(key, fields)
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_english_input_english_goal_sharing_content_word_accepted(self):
         result = transpile(
@@ -1074,7 +1088,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertIsNotNone(result.raw_meanings)
         self.assertEqual(result.packet.fields["goal"], "finish landing page")
         self.assertEqual(result.packet.fields["out"], "summary")
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_cyrillic_garbage_model_goal_rejected(self):
         result = transpile(
@@ -1095,7 +1109,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertEqual(result.packet.fields["out"], "ack")
         for key in ("must", "no", "quote"):
             self.assertNotIn(key, result.packet.fields)
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_latin_punctuation_only_goal_rejected(self):
         for goal in ("...", "!!!", "—"):
@@ -1115,7 +1129,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
                     "сделай отчёт по продажам за неделю",
                 )
                 self.assertEqual(result.packet.fields["out"], "ack")
-                self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+                self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_goal_word_cap(self):
         text = "one two three four five six seven eight nine ten"
@@ -1195,7 +1209,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
             with self.subTest(text=text):
                 result = transpile(text, use_model=False)
                 self.assertEqual(result.packet.fields["goal"], expected)
-                self.assertTrue(parse(result.text).ok)
+                self.assertTrue(parse_wire(result.text).ok)
 
     def test_fallback_prefers_first_non_profane_segment(self):
         result = transpile(
@@ -1234,7 +1248,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
                     self.assertIsNone(PROF_CHECK_RE.search(value))
                     self.assertNotIn(raw_stem, value.lower())
                 self.assertIsNone(PROF_CHECK_RE.search(result.text))
-                parsed = parse(result.text)
+                parsed = parse_wire(result.text)
                 self.assertTrue(parsed.ok, parsed.errors)
 
 
@@ -1255,14 +1269,14 @@ class TestReadToneAndQuoteDefaults(unittest.TestCase):
         self.assertNotIn("Блядь", result.text)
         self.assertNotIn("пиздец", result.text.lower())
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_include_quote_emits_masked_quote(self):
         result = transpile("ты что, бля, сделал?", use_model=False, include_quote=True)
         self.assertEqual(result.packet.fields["quote"], "ты что, б***, сделал?")
         self.assertIn('quote="ты что, б***, сделал?"', result.text)
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_read_tone_fallback_neutral(self):
         result = transpile("ок", use_model=False)
@@ -1353,7 +1367,7 @@ class TestReadToneAndQuoteDefaults(unittest.TestCase):
             with self.subTest(text=text):
                 result = transpile(text, use_model=False)
                 self.assertTrue(bool(result.packet.fields["read"]))
-                parsed = parse(result.text)
+                parsed = parse_wire(result.text)
                 self.assertTrue(parsed.ok, parsed.errors)
 
 
@@ -1397,7 +1411,7 @@ class TestMeaningFieldSanitization(unittest.TestCase):
         self.assertNotIn("аааааа", fields.get("must", ""))
         self.assertNotIn("аааааа", fields.get("no", ""))
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_observed_hallucinated_out_with_digits_becomes_ack(self):
         result = transpile(
@@ -1723,7 +1737,7 @@ class TestOutGuardAndWordBoundary(unittest.TestCase):
         self.assertEqual(fields["out"], "ack")
         self.assertNotEqual(fields["out"], fields["goal"])
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 
     def test_out_exact_or_normalized_goal_copy_becomes_ack(self):
         raw = "сделай отчёт по продажам"
@@ -1846,7 +1860,7 @@ class TestOllamaLive(unittest.TestCase):
 
         result = transpile("сделай отчёт по продажам за неделю")
         self.assertTrue(result.used_model)
-        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
         self.assertTrue(result.packet.fields.get("goal"))
 
 
