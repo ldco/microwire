@@ -1,4 +1,1 @@
-@H v1 orch->sub:auth #t14.1 CTX ^2 ~std
-in: @art:context_bundle_7
-goal: add tokenizer constraints to the task context
-sum: use 4 chars per token estimate; no raw dumps
+@H=1|f=orch|t=sub:auth|id=t14.1|op=CTX|p=2|m=std|d=m>m|in=@art:context_bundle_7|goal="add tokenizer constraints to the task context"|sum="use 4 chars per token estimate; no raw dumps"

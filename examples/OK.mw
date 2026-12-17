@@ -1,7 +1,1 @@
-@H v1 sub:lint->orch #t15 OK ^2 ~min
-sum: 2 errors, 1 warn
-ref: @art:lint_report_42
-@tbl[lint:f,l,sev,msg]
-a.ts,12,E,unused_var
-b.ts,88,E,null_deref
-c.ts,4,W,any_type
+@H=1|f=sub:lint|t=orch|id=t15|op=OK|p=2|m=min|d=m>m|sum="2 errors, 1 warn"|ref=@art:lint_report_42|@tbl=lint(f,l,sev,msg)//a.ts,12,E,unused_var//b.ts,88,E,null_deref//c.ts,4,W,any_type

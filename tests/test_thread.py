@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from microwire import ThreadLedger, WireHeader, WirePacket, parse, serialize
-from microwire.types import E_CLOSED, E_CTX, W_INLINE, W_REF
+from microwire.types import E_CLOSED, E_SCHEMA, W_INLINE, W_REF
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -114,17 +114,17 @@ class TestThreadCLI(unittest.TestCase):
             t1 = self._write(
                 d,
                 "1.mw",
-                "@H v1 orch->sub:a #t1 TASK ^1 ~min\nout: diff\n",
+                "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=1|m=min|d=m>m|goal=g|out=diff\n",
             )
             t2 = self._write(
                 d,
                 "2.mw",
-                "@H v1 sub:a->orch #t1 OK ^2 ~min\nsum: done\n",
+                "@H=1|f=sub:a|t=orch|id=t1|op=OK|p=2|m=min|d=m>m|sum=done\n",
             )
             t3 = self._write(
                 d,
                 "3.mw",
-                "@H v1 orch->sub:a #t2 TASK ^1 ~min\nout: diff\n",
+                "@H=1|f=orch|t=sub:a|id=t2|op=TASK|p=1|m=min|d=m>m|goal=g|out=diff\n",
             )
             proc = run_cli("thread", str(t1), str(t2), str(t3))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -144,22 +144,22 @@ class TestThreadCLI(unittest.TestCase):
             t1 = self._write(
                 d,
                 "1-task.mw",
-                "@H v1 orch->sub:a #t14 TASK ^1 ~min\nout: diff\n",
+                "@H=1|f=orch|t=sub:a|id=t14|op=TASK|p=1|m=min|d=m>m|goal=g|out=diff\n",
             )
             t2 = self._write(
                 d,
                 "2-ok.mw",
-                "@H v1 sub:a->orch #t14 OK ^2 ~min\nsum: done\n",
+                "@H=1|f=sub:a|t=orch|id=t14|op=OK|p=2|m=min|d=m>m|sum=done\n",
             )
             t3 = self._write(
                 d,
                 "3-retry.mw",
-                "@H v1 orch->sub:a #t14 TASK ^1 ~min\nout: diff\n",
+                "@H=1|f=orch|t=sub:a|id=t14|op=TASK|p=1|m=min|d=m>m|goal=g|out=diff\n",
             )
             t4 = self._write(
                 d,
                 "4-child.mw",
-                "@H v1 orch->sub:a #t14.1 TASK ^1 ~min\nout: diff\n",
+                "@H=1|f=orch|t=sub:a|id=t14.1|op=TASK|p=1|m=min|d=m>m|goal=g|out=diff\n",
             )
             proc = run_cli("thread", str(t1), str(t2), str(t3), str(t4))
             self.assertEqual(proc.returncode, 1)
@@ -175,7 +175,7 @@ class TestThreadCLI(unittest.TestCase):
             t1 = self._write(
                 d,
                 "1.mw",
-                "@H v1 orch->sub:a #t1 TASK ^1 ~min\nin: @file:1.mw\nout: diff\n",
+                "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=1|m=min|d=m>m|goal=g|in=@file:1.mw|out=diff\n",
             )
             proc = run_cli("thread", str(t1), "--root", str(d))
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -187,9 +187,8 @@ class TestCtxValidation(unittest.TestCase):
         for value in ("c1", "chain_7", "A.B-c_9", "x" + "a" * 31):
             with self.subTest(value=value):
                 text = (
-                    "@H v1 orch->sub:a #t1 TASK ^2 ~min\n"
-                    "ctx: {0}\n"
-                    "out: diff\n"
+                    "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
+                    "goal=g|ctx={0}|out=diff\n"
                 ).format(value)
                 result = parse(text)
                 self.assertTrue(result.ok, result.errors)
@@ -200,20 +199,19 @@ class TestCtxValidation(unittest.TestCase):
         bad_values = ("", "1chain", "-x", "bad space", "x" * 33, "a/b", "контекст")
         for value in bad_values:
             with self.subTest(value=value):
+                formatted = '"{0}"'.format(value) if " " in value else value
                 text = (
-                    "@H v1 orch->sub:a #t1 TASK ^2 ~min\n"
-                    "ctx: {0}\n"
-                    "out: diff\n"
-                ).format(value)
+                    "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
+                    "goal=g|ctx={0}|out=diff\n"
+                ).format(formatted)
                 result = parse(text)
                 self.assertFalse(result.ok, (value, result.errors))
-                self.assertTrue(has_code(result.errors, E_CTX), result.errors)
+                self.assertTrue(has_code(result.errors, E_SCHEMA), result.errors)
 
     def test_ctx_round_trips(self):
         text = (
-            "@H v1 orch->sub:a #t1 TASK ^2 ~min\n"
-            "ctx: chain_7\n"
-            "out: diff\n"
+            "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
+            "goal=g|ctx=chain_7|out=diff\n"
         )
         result = parse(text)
         self.assertTrue(result.ok, result.errors)
@@ -228,15 +226,15 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
     def test_inline_over_240_warns_not_fails(self):
         long_value = "x" * 241
         cases = {
-            "sum": "@H v1 sub:a->orch #t1 OK ^2 ~min\nsum: {0}\n",
-            "out": "@H v1 orch->sub:a #t1 TASK ^2 ~min\nout: {0}\n",
+            "sum": "@H=1|f=sub:a|t=orch|id=t1|op=OK|p=2|m=min|d=m>m|sum={0}\n",
+            "out": "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|goal=g|out={0}\n",
             "must": (
-                "@H v1 orch->sub:a #t1 TASK ^2 ~min\n"
-                "out: diff\nmust: {0}\n"
+                "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
+                "goal=g|out=diff|must={0}\n"
             ),
             "no": (
-                "@H v1 orch->sub:a #t1 TASK ^2 ~min\n"
-                "out: diff\nno: {0}\n"
+                "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
+                "goal=g|out=diff|no={0}\n"
             ),
         }
         for key, template in cases.items():
@@ -248,16 +246,18 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
                 )
 
     def test_exactly_240_chars_no_inline_warning(self):
-        text = "@H v1 orch->sub:a #t1 TASK ^2 ~min\nout: {0}\n".format("x" * 240)
+        text = (
+            "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
+            "goal=g|out={0}\n".format("x" * 240)
+        )
         result = parse(text)
         self.assertTrue(result.ok, result.errors)
         self.assertFalse(has_code(result.warnings, W_INLINE), result.warnings)
 
     def test_ref_without_reference_token_warns(self):
         text = (
-            "@H v1 sub:a->orch #t1 OK ^2 ~min\n"
-            "sum: done\n"
-            "ref: see wiki page 5\n"
+            "@H=1|f=sub:a|t=orch|id=t1|op=OK|p=2|m=min|d=m>m|"
+            "sum=done|ref=\"see wiki page 5\"\n"
         )
         result = parse(text)
         self.assertTrue(result.ok, result.errors)
@@ -272,9 +272,8 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 text = (
-                    "@H v1 sub:a->orch #t1 OK ^2 ~min\n"
-                    "sum: done\n"
-                    "ref: {0}\n".format(value)
+                    "@H=1|f=sub:a|t=orch|id=t1|op=OK|p=2|m=min|d=m>m|"
+                    "sum=done|ref={0}\n".format(value)
                 )
                 result = parse(text)
                 self.assertTrue(result.ok, result.errors)
@@ -284,8 +283,8 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "warn.mw"
             path.write_text(
-                "@H v1 orch->sub:a #t1 TASK ^2 ~min\n"
-                "out: {0}\n".format("x" * 250),
+                "@H=1|f=orch|t=sub:a|id=t1|op=TASK|p=2|m=min|d=m>m|"
+                "goal=g|out={0}\n".format("x" * 250),
                 encoding="utf-8",
             )
             proc = run_cli("check", str(path))
@@ -294,9 +293,8 @@ class TestArtifactReferenceWarnings(unittest.TestCase):
 
             path2 = Path(tmp) / "warnref.mw"
             path2.write_text(
-                "@H v1 sub:a->orch #t1 OK ^2 ~min\n"
-                "sum: done\n"
-                "ref: plain text only\n",
+                "@H=1|f=sub:a|t=orch|id=t1|op=OK|p=2|m=min|d=m>m|"
+                "sum=done|ref=\"plain text only\"\n",
                 encoding="utf-8",
             )
             proc2 = run_cli("check", str(path2))

@@ -823,29 +823,9 @@ def meaning_from_model(
 
 
 def _order_transpile_text(serialized: str) -> str:
-    """Put body lines in SPEC §10.3 order (serializer uses SPEC §5 order)."""
+    """v1.2.1 output is one canonical line; serializer already orders fields."""
 
-    lines = serialized.rstrip("\n").split("\n")
-    if not lines:
-        return serialized
-    header = lines[0]
-    human_lines: List[str] = []
-    buckets: Dict[str, List[str]] = {}
-    others: List[str] = []
-    for line in lines[1:]:
-        if line.startswith("!u["):
-            human_lines.append(line)
-            continue
-        key = line.split(":", 1)[0] if ":" in line else ""
-        if key in _FIELD_ORDER:
-            buckets.setdefault(key, []).append(line)
-        else:
-            others.append(line)
-    ordered: List[str] = [header] + human_lines
-    for key in _FIELD_ORDER:
-        ordered.extend(buckets.get(key, []))
-    ordered.extend(others)
-    return "\n".join(ordered) + "\n"
+    return serialized
 
 
 def _normalize_meaning_input(raw: Any) -> Optional[Dict[str, Any]]:
@@ -882,8 +862,9 @@ def transpile(
 ) -> TranspileResult:
     """Turn human text into a validated Microwire ``h>m`` packet.
 
-    The body leads with ``!u[...]``, then ``sig:``, ``goal:``, ``out:``,
-    ``must:``, ``no:``, ``read:``, ``tone:``. The masked ``quote:`` is an
+    The packet is a single MW v1.2.1 line with canonical field order
+    (``goal``, ``out``, ``must``, ``no``, ..., ``read``, ``sig``, ``tone``)
+    and the telemetry carried in ``human=...``. The masked ``quote=`` is an
     optional debug field and is omitted unless ``include_quote=True``.
     """
 
@@ -953,8 +934,8 @@ def transpile(
         dir_mode="h>m",
     )
     packet = WirePacket(header=header, fields=fields, human=dict(analysis.scales))
-    # SPEC §10.3 header has no explicit v1 (absence means v1), so omit it.
-    result_text = _order_transpile_text(serialize(packet, include_version=False))
+    # MW v1.2.1 is a single canonical line with an explicit ``@H=1`` header.
+    result_text = _order_transpile_text(serialize(packet))
     parsed = parse(result_text)
     if not parsed.ok or parsed.packet is None:
         raise RuntimeError(

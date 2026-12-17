@@ -1,2 +1,1 @@
-@H v1 p:a<>p:b #t42 SYNC ^3 ~min
-sum: progress 50%; waiting on schema decision
+@H=1|f=p:a|t=p:b|id=t42|op=SYNC|p=3|m=min|d=m>m|sum="progress 50%; waiting on schema decision"

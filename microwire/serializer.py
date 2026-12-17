@@ -1,4 +1,13 @@
-"""Serializer for Microwire packets (SPEC.md v1, TZ §3.3)."""
+"""Serializer for Microwire MW v1.2.1 single-line packets (docs/SPEC.md).
+
+A packet is rendered as exactly one physical line::
+
+    @H=1|f=..|t=..|id=..|op=..|p=..|m=..|d=..|field=..|...|@tbl=..
+
+Values are quoted with ``"..."`` (escaping ``\\`` and ``"`` with a backslash)
+whenever they contain whitespace or a structural delimiter, so the output is
+always re-parseable by :func:`microwire.parser.parse`.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +15,11 @@ from dataclasses import replace
 from typing import Dict, List, Optional, Tuple
 
 from .types import (
+    CANONICAL_FIELD_ORDER,
+    DIR_MODES,
     HUMAN_STATE_KEYS,
-    KNOWN_KEYS,
+    MODES,
+    OPERATORS,
     AgentProfile,
     WireHeader,
     WirePacket,
@@ -20,109 +32,151 @@ def serialize(
     profile: Optional[AgentProfile] = None,
     include_version: bool = True,
 ) -> str:
-    """Render a packet as canonical Microwire text.
+    """Render a packet as one canonical MW v1.2.1 line (terminated by ``\\n``).
 
-    When ``profile`` does not support tables (``supports_tables=False``), tables
-    are expanded into a bulleted list appended to the ``sum`` field; each item
-    is prefixed with ``tbl:`` (or ``tbl:<name>``) and has the form
-    ``- tbl:<name> | col1: a; col2: b``.
+    ``include_version`` is accepted for backward compatibility with callers
+    that used to omit the old header version; the v1.2.1 header always starts
+    with ``@H=1``. When ``profile.supports_tables`` is false tables are
+    expanded into the ``sum`` field as before.
     """
 
     if profile is not None and not profile.supports_tables and packet.tables:
         packet = expand_tables(packet)
 
-    lines: List[str] = [_serialize_header(packet.header, include_version)]
+    segments: List[str] = [_serialize_header(packet.header)]
 
+    fields: Dict[str, str] = dict(packet.fields)
+    human_from_fields = fields.pop("human", None)
+
+    emitted: set = set()
+    tag_if_keys = [key for key in fields if key.startswith("tag_if(") and key.endswith(")")]
+
+    def emit_field(key: str, value: object) -> None:
+        if value is None:
+            return
+        text = str(value)
+        if text == "":
+            return
+        segments.append(key + "=" + _encode_value(text))
+        emitted.add(key)
+
+    for key in CANONICAL_FIELD_ORDER:
+        if key == "err" and tag_if_keys:
+            for tag_key in tag_if_keys:
+                emit_field(tag_key, fields.get(tag_key))
+        if key in fields:
+            emit_field(key, fields.get(key))
+
+    for key, value in fields.items():
+        if key in emitted:
+            continue
+        emit_field(key, value)
+    for key, value in packet.extras.items():
+        if key in emitted:
+            continue
+        emit_field(key, value)
+
+    # Human state compatibility field (h>m transpiler telemetry).
     if packet.human:
         ordered = [k for k in HUMAN_STATE_KEYS if k in packet.human]
         ordered += [k for k in packet.human if k not in HUMAN_STATE_KEYS]
-        lines.append(
-            "!u[" + ",".join("{0}:{1}".format(k, packet.human[k]) for k in ordered) + "]"
-        )
-
-    seen: set = set()
-    for key in KNOWN_KEYS:
-        seen.add(key)
-        value = packet.fields.get(key)
-        if value is None or value == "":
-            continue
-        lines.extend(_serialize_field(key, value))
-    for key, value in packet.fields.items():
-        if key in seen:
-            continue
-        seen.add(key)
-        if value is None or value == "":
-            continue
-        lines.extend(_serialize_field(key, value))
-    for key, value in packet.extras.items():
-        if key in seen:
-            continue
-        seen.add(key)
-        if value is None or value == "":
-            continue
-        lines.extend(_serialize_field(key, value))
+        human_value = ",".join("{0}:{1}".format(k, packet.human[k]) for k in ordered)
+        if human_value:
+            emit_field("human", human_value)
+    elif human_from_fields:
+        emit_field("human", human_from_fields)
 
     for table in packet.tables:
-        lines.append(_serialize_table_header(table))
-        for row in table.rows:
-            lines.append(",".join(escape_cell(cell) for cell in row))
+        segments.append(_serialize_table(table))
 
-    return "\n".join(lines) + "\n"
+    return "|".join(segments) + "\n"
 
 
-def _serialize_header(header: WireHeader, include_version: bool = True) -> str:
-    parts: List[str] = ["@H"]
-    if include_version and header.version == 1:
-        parts.append("v1")
-    direction = header.direction if header.direction in ("->", "<>") else "->"
-    if header.from_ or header.to:
-        parts.append("{0}{1}{2}".format(header.from_, direction, header.to))
-    if header.task_id:
-        task_id = header.task_id
-        parts.append(task_id if task_id.startswith("#") else "#" + task_id)
-    if header.op:
-        parts.append(header.op)
-    if header.priority is not None:
-        parts.append("^{0}".format(header.priority))
-    if header.mode:
-        parts.append("~" + header.mode.lstrip("~"))
-    if header.dir_mode:
-        parts.append(header.dir_mode)
-    return " ".join(parts)
+def _serialize_header(header: WireHeader) -> str:
+    from_ = header.from_ or "unknown"
+    to = header.to or "unknown"
+    task_id = header.task_id or "0"
+    op = header.op if header.op in OPERATORS else "OK"
+    priority = header.priority if header.priority in (1, 2, 3) else 2
+    mode = header.mode if header.mode in MODES else "std"
+    dir_mode = header.dir_mode if header.dir_mode in DIR_MODES else "m>m"
+    return (
+        "@H=1"
+        "|f={0}|t={1}|id={2}|op={3}|p={4}|m={5}|d={6}".format(
+            from_, to, task_id, op, priority, mode, dir_mode
+        )
+    )
 
 
-def _serialize_field(key: str, value: str) -> List[str]:
-    parts = str(value).split("\n")
-    first = parts[0]
-    out = ["{0}: {1}".format(key, first) if first else "{0}:".format(key)]
-    out.extend(parts[1:])
-    return out
+def _encode_value(value: str) -> str:
+    text = str(value)
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
+    if _needs_quote(text):
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        return '"' + escaped + '"'
+    return text
 
 
-def escape_cell(value: str) -> str:
-    """Escape one table cell: backslash, comma and newline (SPEC §6).
+def _needs_quote(text: str) -> bool:
+    if text == "":
+        return False
+    if any(ch.isspace() for ch in text):
+        return True
+    if any(ch in text for ch in ('"', "\\", "|", ",")):
+        return True
+    if "//" in text:
+        return True
+    return False
 
-    Cells that begin with a double quote or have leading/trailing whitespace
-    are wrapped in CSV double quotes (internal quotes doubled), so the cell
-    survives a serialize -> parse round-trip unambiguously.
+
+def _encode_cell(value: object, *, first: bool = False) -> str:
+    text = str(value)
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
+    if text == "":
+        return '""'
+    needs_quote = (
+        any(ch.isspace() for ch in text)
+        or any(ch in text for ch in (",", "|", '"', "\\"))
+        or "//" in text
+        or (first and text[:1] in ("+", "~", "-"))
+    )
+    if needs_quote:
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        return '"' + escaped + '"'
+    return text
+
+
+def escape_cell(value: str, first: bool = False) -> str:
+    """Escape one table cell for the single-line ``@tbl`` form.
+
+    Cells with commas, ``//``, ``|``, quotes, backslashes or whitespace are
+    wrapped in ``"..."`` (internal ``\\`` and ``"`` are backslash-escaped).
+    The first cell of a row is quoted when it could be mistaken for a delta
+    prefix (``+``, ``~``, ``-``).
     """
 
-    text = str(value)
-    escaped = (
-        text.replace("\\", "\\\\")
-        .replace(",", "\\,")
-        .replace("\n", "\\n")
-    )
-    if text.startswith('"') or text != text.strip():
-        escaped = '"' + escaped.replace('"', '""') + '"'
-    return escaped
+    return _encode_cell(value, first=first)
 
 
-def _serialize_table_header(table: WireTable) -> str:
-    cols = ",".join(table.columns)
-    if table.name:
-        return "@tbl[{0}:{1}]".format(table.name, cols)
-    return "@tbl[{0}]".format(cols)
+def _serialize_table(table: WireTable) -> str:
+    name = table.name or "tbl"
+    col_defs: List[str] = []
+    for idx, column in enumerate(table.columns):
+        col_type = table.type_for(idx)
+        if col_type and col_type != "str":
+            col_defs.append("{0}:{1}".format(column, col_type))
+        else:
+            col_defs.append(column)
+    head = "@tbl={0}({1})".format(name, ",".join(col_defs))
+    row_strings: List[str] = []
+    for row in table.rows:
+        cells = [
+            _encode_cell(cell, first=(idx == 0)) for idx, cell in enumerate(row)
+        ]
+        row_strings.append(",".join(cells))
+    if row_strings:
+        return head + "//" + "//".join(row_strings)
+    return head
 
 
 def table_as_list_lines(table: WireTable) -> List[str]:

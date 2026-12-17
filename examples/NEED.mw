@@ -1,4 +1,1 @@
-@H v1 sub:auth->orch #t14.1 NEED ^1 ~min
-sum: exp check ok; bug in clock skew config
-ref: @env:JWT_SKEW_SEC
-ask: allow 60s skew or fix server ntp?
+@H=1|f=sub:auth|t=orch|id=t14.1|op=NEED|p=1|m=min|d=m>m|sum="exp check ok; bug in clock skew config"|ref=@env:JWT_SKEW_SEC|ask="allow 60s skew or fix server ntp?"

@@ -1,3 +1,1 @@
-@H v1 sub:auth->orch #t14.1 ERR ^1 ~min
-err: E_REF artifact policy_draft_v2 not found
-sum: cannot verify consent clause without input artifact
+@H=1|f=sub:auth|t=orch|id=t14.1|op=ERR|p=1|m=min|d=m>m|err=E_MISSING|msg="artifact policy_draft_v2 not found"|sum="cannot verify consent clause without input artifact"

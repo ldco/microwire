@@ -252,12 +252,12 @@ class TestM2HCLI(unittest.TestCase):
             proc = run_cli("m2h", str(path))
             self.assertEqual(proc.returncode, 1)
             self.assertEqual(proc.stdout, "")
-            self.assertIn("E_HEADER", proc.stderr)
+            self.assertIn("E_PARSE", proc.stderr)
             self.assertIn(str(path), proc.stderr)
 
             proc_alias = run_cli("untranspile", str(path))
             self.assertEqual(proc_alias.returncode, 1)
-            self.assertIn("E_HEADER", proc_alias.stderr)
+            self.assertIn("E_PARSE", proc_alias.stderr)
 
     def test_m2h_missing_file_exits_1(self):
         proc = run_cli("m2h", str(ROOT / "examples" / "nope.mw"))
