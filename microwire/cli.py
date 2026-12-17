@@ -3,6 +3,7 @@
 Commands::
 
     python3 -m microwire check <file>... [--root DIR] [--max-bytes N] [--json]
+    python3 -m microwire thread <file>... [--root DIR]
     python3 -m microwire fmt <file>
     python3 -m microwire transpile --from u --to hermes --id t88 [options] <file|->
 """
@@ -18,6 +19,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .parser import parse
 from .refs import Refs
 from .serializer import serialize
+from .thread import ThreadLedger
 from .transpile import transpile
 from .types import format_issue
 
@@ -118,6 +120,44 @@ def _cmd_check(args: argparse.Namespace) -> int:
     return 1 if any_errors else 0
 
 
+def _cmd_thread(args: argparse.Namespace) -> int:
+    ledger = ThreadLedger()
+    refs: Optional[Refs] = None
+    if args.root is not None:
+        refs = Refs(root=args.root)
+
+    any_errors = False
+    for path in args.files:
+        try:
+            text = _read_text(path)
+        except OSError as exc:
+            any_errors = True
+            print("{0}: E_IO cannot read file: {1}".format(path, exc))
+            continue
+
+        result = parse(text, refs=refs)
+        if not result.ok or result.packet is None:
+            any_errors = True
+            for issue in result.errors:
+                code, message, line = split_issue(issue)
+                print("{0}:{1}: {2} {3}".format(path, line, code, message))
+            continue
+
+        packet = result.packet
+        closed_errors = ledger.errors_for(packet)
+        if closed_errors:
+            any_errors = True
+            for issue in closed_errors:
+                code, message, _ = split_issue(issue)
+                print("{0}: {1} {2}".format(path, code, message))
+            continue
+
+        ledger.observe(packet)
+        print("{0}: ok (#{1})".format(path, packet.header.task_id))
+
+    return 1 if any_errors else 0
+
+
 def _cmd_fmt(args: argparse.Namespace) -> int:
     try:
         text = _read_text(args.file)
@@ -196,6 +236,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="allowlist an environment variable for @env: refs (repeatable)",
     )
     check.set_defaults(func=_cmd_check)
+
+    thread_cmd = subparsers.add_parser(
+        "thread", help="validate a thread across terminal states"
+    )
+    thread_cmd.add_argument("files", nargs="+", help="packet files in thread order")
+    thread_cmd.add_argument("--root", default=None, help="workspace root for @file: refs")
+    thread_cmd.set_defaults(func=_cmd_thread)
 
     fmt = subparsers.add_parser("fmt", help="normalize a packet via the serializer")
     fmt.add_argument("file", help="packet file to normalize")

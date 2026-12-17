@@ -2,7 +2,8 @@
 
 Public API:
     parse, serialize, AgentProfile, Refs, choose_mode, apply_policy,
-    analyze, meaning_from_model, transpile.
+    analyze, meaning_from_model, transpile, ThreadLedger,
+    profile_to_packet, profile_from_packet.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from .types import (
     MODES,
     OPERATORS,
     PRIORITIES,
+    TERMINAL_OPS,
     ParseResult,
     WireHeader,
     WirePacket,
@@ -31,6 +33,8 @@ from .refs import (
     Refs,
     ResolvedRef,
 )
+from .thread import ThreadLedger
+from .card import profile_from_packet, profile_to_packet
 from .transpile import (
     Analysis,
     Meaning,
@@ -58,6 +62,8 @@ __all__ = [
     "RefError",
     "Refs",
     "ResolvedRef",
+    "TERMINAL_OPS",
+    "ThreadLedger",
     "TranspileResult",
     "WireHeader",
     "WirePacket",
@@ -68,6 +74,8 @@ __all__ = [
     "format_issue",
     "meaning_from_model",
     "parse",
+    "profile_from_packet",
+    "profile_to_packet",
     "serialize",
     "transpile",
 ]

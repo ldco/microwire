@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from .refs import RefError, Refs, iter_refs
 from .types import (
+    E_CTX,
     E_HEADER,
     E_MISSING,
     E_MODE,
@@ -23,6 +24,8 @@ from .types import (
     SIGNALS,
     DIR_MODES,
     W_FALLBACK,
+    W_INLINE,
+    W_REF,
     W_SHIFT,
     W_TEXT,
     W_UNKNOWN,
@@ -35,6 +38,7 @@ from .types import (
 
 FALLBACK_SUMMARY_CHARS = 200
 HEADER_SEARCH_NONEMPTY_LINES = 3
+INLINE_WARN_CHARS = 240
 
 _CODE_RE = re.compile(r"^([A-Z][A-Z0-9_]*): ")
 # Endpoints: TZ grammar is [a-zA-Z0-9_:-]+, plus '+' appears in the TZ examples.
@@ -47,6 +51,8 @@ _VERSION_RE = re.compile(r"^v(\d+)$")
 _HEADER_PREFIX_RE = re.compile(r"^@H(?:\s|$)")
 _KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
 _QUOTE_MAX_CHARS = 240
+_CTX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,31}$")
+_INLINE_KEYS = ("sum", "out", "must", "no")
 
 Line = Tuple[int, str]
 
@@ -624,6 +630,41 @@ def parse(
             errors.append(
                 format_issue(E_MISSING, "{0} requires ask:".format(header.op), header_line_no)
             )
+
+    # Context id validation (SPEC §5, §11).
+    if "ctx" in fields:
+        ctx_value = fields.get("ctx", "").strip()
+        if not _CTX_RE.match(ctx_value):
+            errors.append(
+                format_issue(
+                    E_CTX,
+                    "bad ctx id: {0}".format(ctx_value[:40] or "(empty)"),
+                    field_lines.get("ctx", header_line_no),
+                )
+            )
+
+    # Artifacts by reference (SPEC §11): warnings only, never errors.
+    for inline_key in _INLINE_KEYS:
+        inline_value = fields.get(inline_key, "")
+        if len(inline_value) > INLINE_WARN_CHARS:
+            warnings.append(
+                format_issue(
+                    W_INLINE,
+                    "{0} is {1} chars, over {2}; reference it (@art:/@file:) instead".format(
+                        inline_key, len(inline_value), INLINE_WARN_CHARS
+                    ),
+                    field_lines.get(inline_key, header_line_no),
+                )
+            )
+    ref_value = fields.get("ref", "").strip()
+    if ref_value and not iter_refs(ref_value):
+        warnings.append(
+            format_issue(
+                W_REF,
+                "ref: carries no @file:/@art:/@mem:/@env: reference token",
+                field_lines.get("ref", header_line_no),
+            )
+        )
 
     # Reference validation: only in: and ref: values (SPEC §5).
     if refs is not None:

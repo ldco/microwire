@@ -19,9 +19,13 @@ HUMAN_STATE_KEYS = ("ang", "irr", "sat", "frz", "urg")
 # Closed vocabulary for sig:.
 SIGNALS = ("caps", "prof", "typo", "burst", "warm")
 
+# Terminal operators close a task branch (SPEC.md §11).
+TERMINAL_OPS = ("OK", "ERR", "ABORT")
+
 # Body keys in canonical serialization order (SPEC.md §5).
 KNOWN_KEYS = (
     "in",
+    "ctx",
     "goal",
     "out",
     "must",
@@ -35,6 +39,9 @@ KNOWN_KEYS = (
     "read",
     "sig",
     "tone",
+    "agent",
+    "tier",
+    "tables",
 )
 
 # Error codes (SPEC.md §8).
@@ -46,6 +53,8 @@ E_SIZE = "E_SIZE"
 E_TRUNC = "E_TRUNC"
 E_MODE = "E_MODE"
 E_U = "E_U"
+E_CLOSED = "E_CLOSED"
+E_CTX = "E_CTX"
 
 # Warning codes used by the engine.
 W_SHIFT = "W_SHIFT"
@@ -54,6 +63,8 @@ W_UNKNOWN = "W_UNKNOWN"
 W_MISSING = "W_MISSING"
 W_WEAK_TABLES = "W_WEAK_TABLES"
 W_TEXT = "W_TEXT"
+W_INLINE = "W_INLINE"
+W_REF = "W_REF"
 
 
 @dataclass

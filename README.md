@@ -70,16 +70,21 @@ close a task, artifacts by reference by default, a capability passport (our
 `AgentProfile`), separate context and task ids. What stays A2A's job: transport,
 discovery, streaming, auth.
 
-Planned alignment with A2A, step by step:
+Alignment with A2A (implemented in the engine, v1.2):
 
-- **terminal states** — after `OK` / `ERR` / `ABORT` the `#id` branch is closed;
-  new packets go to a new `#id` (or `#id.N`);
-- **artifacts by reference by default** — `in:` / `sum:` carry `@art:` links,
-  not bodies (A2A's `includeArtifacts: false` default);
-- **capability passport** — `AgentProfile` (id, tier, max tokens, tables) grows
-  into a short profile packet an orchestrator can query instead of guessing;
-- **context vs task ids** — a chain context and a task are named separately,
-  so retries and branches do not lose the link.
+- **terminal states** — implemented in the engine: after `OK` / `ERR` / `ABORT`
+  the `#id` branch is closed (`ThreadLedger`, `E_CLOSED`; CLI `microwire thread`),
+  and children `#id.N` are closed with it; new packets go to a new `#id` (or `#id.N`);
+- **artifacts by reference by default** — implemented in the engine: `W_INLINE`
+  warns on `sum:`/`out:`/`must:`/`no:` over 240 chars and `W_REF` warns on a
+  `ref:` without an `@file:`/`@art:`/`@mem:`/`@env:` token (warnings never fail
+  `check`); `@art:` links carry big bodies (A2A's `includeArtifacts: false` default);
+- **capability passport** — implemented in the engine: `microwire/card.py` turns
+  `AgentProfile` (id, tier, max tokens, tables) into a short `SYNC` card packet
+  (`profile_to_packet` / `profile_from_packet`) an orchestrator can query instead of guessing;
+- **context vs task ids** — implemented in the engine: the `ctx:` field names a
+  chain context separately from the task `#id` (validated, `E_CTX`), so retries
+  and branches do not lose the link.
 
 ### A request and a report
 
@@ -191,14 +196,14 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
 - **Mode** — `~min` for your own strong agent, `~std` for an unknown model,
   `~safe` for a weak one (adds `must:` checklist and `no:` bans).
 - **Direction (v1.1)** — optional `h>m`, `m>h`, `m>m` after `~mode`; omitted = `m>m`.
-- **Body keys** — `in goal out must no ref sum ask max err`; in `h>m` also
-  `sig read tone` and optional debug `quote`; unknown keys go to `extras`,
-  they don't break the parser.
+- **Body keys** — `in ctx goal out must no ref sum ask max err`; card keys
+  `agent tier tables`; in `h>m` also `sig read tone` and optional debug `quote`;
+  unknown keys go to `extras`, they don't break the parser.
 - **Tables** — `@tbl[name:col1,col2,...]`; cells split on `,`, escape with
   `\,` `\\` `\n`, CSV quotes supported; field count must match the columns.
 - **References** — `@file:<path>[#Lx-y]`, `@art:<id>`, `@mem:<key>`,
   `@env:<VAR>`; recognized only in `in:` and `ref:` (plain text stays plain).
-- **Errors** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC | E_MODE | E_U`.
+- **Errors** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC | E_MODE | E_U | E_CTX`; `E_CLOSED` in `thread`; warnings `W_INLINE` / `W_REF` never fail `check`.
 
 ### Python engine
 
@@ -307,16 +312,21 @@ Artifact, `ERR` → failed, `ABORT` → canceled. В сети его можно 
 (наш `AgentProfile`), отдельные context и task id. Что остаётся на стороне A2A:
 транспорт, discovery, стриминг, auth.
 
-План подтягивания к A2A, шаг за шагом:
+Согласование с A2A (реализовано в движке, v1.2):
 
-- **терминальные состояния** — после `OK` / `ERR` / `ABORT` ветка `#id` закрыта;
-  новые пакеты — в новый `#id` (или `#id.N`);
-- **артефакты по ссылке по умолчанию** — в `in:` / `sum:` идут `@art:`-ссылки, а
-  не тела (как `includeArtifacts: false` у A2A);
-- **паспорт возможностей** — `AgentProfile` (id, tier, max токенов, таблицы)
-  вырастает в короткий пакет-профиль: оркестратор спрашивает, а не угадывает;
-- **context vs task id** — контекст цепочки и задача называются отдельно, чтобы
-  ретраи и ветки не теряли связку.
+- **терминальные состояния** — реализовано в движке: после `OK` / `ERR` / `ABORT`
+  ветка `#id` закрыта (`ThreadLedger`, `E_CLOSED`; CLI `microwire thread`), вместе
+  с ней закрыты и дочерние `#id.N`; новые пакеты — в новый `#id` (или `#id.N`);
+- **артефакты по ссылке по умолчанию** — реализовано в движке: `W_INLINE`
+  предупреждает о `sum:`/`out:`/`must:`/`no:` длиннее 240 символов, `W_REF` — о
+  `ref:` без токена `@file:`/`@art:`/`@mem:`/`@env:` (предупреждения не валят
+  `check`); большие тела несут `@art:`-ссылки (как `includeArtifacts: false` у A2A);
+- **паспорт возможностей** — реализовано в движке: `microwire/card.py` превращает
+  `AgentProfile` (id, tier, max токенов, таблицы) в короткий `SYNC`-пакет-карту
+  (`profile_to_packet` / `profile_from_packet`): оркестратор спрашивает, а не угадывает;
+- **context vs task id** — реализовано в движке: поле `ctx:` называет контекст
+  цепочки отдельно от `#id` задачи (валидация, `E_CTX`), чтобы ретраи и ветки
+  не теряли связку.
 
 ### Запрос и отчёт
 
@@ -426,14 +436,14 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
 - **Режим** — `~min` для своего сильного агента, `~std` для неизвестной модели,
   `~safe` для слабой (добавляет чек-лист `must:` и запреты `no:`).
 - **Направление (v1.1)** — необязательный `h>m`, `m>h`, `m>m` после `~mode`; нет маркера = `m>m`.
-- **Ключи тела** — `in goal out must no ref sum ask max err`; в `h>m` ещё
-  `sig read tone` и опциональное отладочное `quote`; неизвестные ключи уходят
-  в `extras` и не ломают парсер.
+- **Ключи тела** — `in ctx goal out must no ref sum ask max err`; ключи карты
+  `agent tier tables`; в `h>m` ещё `sig read tone` и опциональное отладочное
+  `quote`; неизвестные ключи уходят в `extras` и не ломают парсер.
 - **Таблицы** — `@tbl[name:col1,col2,...]`; ячейки через `,`, экранирование
   `\,` `\\` `\n`, поддержаны CSV-кавычки; число полей строки = числу колонок.
 - **Ссылки** — `@file:<path>[#Lx-y]`, `@art:<id>`, `@mem:<key>`, `@env:<VAR>`;
   распознаются только в `in:` и `ref:` (в обычном тексте — просто текст).
-- **Ошибки** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC | E_MODE | E_U`.
+- **Ошибки** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC | E_MODE | E_U | E_CTX`; `E_CLOSED` в `thread`; предупреждения `W_INLINE` / `W_REF` не валят `check`.
 
 Канон: [`SPEC.md`](SPEC.md). ТЗ движка: [`docs/TZ-engine.md`](docs/TZ-engine.md).
 
