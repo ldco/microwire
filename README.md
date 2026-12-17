@@ -152,23 +152,24 @@ text stays out of the packet by default.
 ### Transpiler
 
 `python3 -m microwire transpile` turns a human message into a validated `h>m`
-packet: it translates the meaning instead of copying the human text. Code — not
+packet: it extracts the meaning instead of copying the human text. Code — not
 the model — measures the human state: `!u[...]` scales (`ang`, `irr`, `sat`,
 `frz`, `urg`) and `sig:`; the raw quote is an optional debug field. A small
 local model (`qwen2.5:0.5b` via ollama) only supplies meaning — `goal`, `out`,
 `must`, `no`, `read`, `tone` — and never computes numbers. `goal`, `out`,
-`must` and `no` are written in English (translated from the source text);
-`read` and `tone` are already Latin tokens.
+`must` and `no` stay in the source language (never translated: Russian input
+stays Russian, English stays English); `read` and `tone` are Latin tokens.
 
-`read:` and `tone:` are always resolved: a valid model value is preserved;
-otherwise they are derived deterministically from the scales (`angry`/`hurry`/
-`praise`/`neutral`, plus the matching tone directive). If the model is
-unavailable, returns broken JSON or a rejected goal, the transpiler falls back
-to deterministic code: translation is impossible without a model, so the first
-phrase of the source text becomes `goal` (in the source language), `out: ack`,
-and `read`/`tone` come from the scales. `--no-model` forces that offline path;
-`--with-quote` adds the masked debug `quote:`; every packet is re-parsed and
-validated before it is printed.
+A model goal is accepted only when it shares at least one content word with the
+input text, so hallucinated goals are rejected. `read:` and `tone:` are always
+resolved: a valid model value is preserved; otherwise they are derived
+deterministically from the scales (`angry`/`hurry`/`praise`/`neutral`, plus the
+matching tone directive). If the model is unavailable, returns broken JSON or a
+rejected goal, the transpiler falls back to deterministic code: the first
+phrase of the source text becomes `goal`, `out: ack`, and `read`/`tone` come
+from the scales. `--no-model` forces that offline path; `--with-quote` adds the
+masked debug `quote:`; every packet is re-parsed and validated before it is
+printed.
 
 ```bash
 echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpile \
@@ -205,7 +206,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # validate packets, exit 0 = ok
 python3 -m microwire fmt examples/TASK.mw           # normalize via the serializer
-python3 -m unittest discover -s tests -v            # 153 tests
+python3 -m unittest discover -s tests -v            # 159 tests
 ```
 
 Library use:
@@ -380,20 +381,21 @@ out: ack 1line
 ### Транспилятор
 
 `python3 -m microwire transpile` превращает сообщение человека в проверенный
-пакет `h>m`: переводит смысл, а не копирует текст человека. Шкалы состояния
+пакет `h>m`: извлекает смысл, а не копирует текст человека. Шкалы состояния
 человека `!u[...]` (`ang`, `irr`, `sat`, `frz`, `urg`) и `sig:` считает код, а
 не модель; сырая цитата — отладочное поле. Лёгкая локальная модель
 (`qwen2.5:0.5b` через ollama) даёт только смысл — `goal`, `out`, `must`, `no`,
 `read`, `tone` — и никогда не считает числа. `goal`, `out`, `must` и `no`
-пишутся по-английски (перевод исходного текста); `read` и `tone` — уже
-латинские токены.
+остаются на языке исходного текста (без перевода: русский текст — по-русски,
+английский — по-английски); `read` и `tone` — латинские токены.
 
-`read:` и `tone:` разрешаются всегда: валидное значение модели сохраняется,
-иначе они выводятся детерминированно из шкал (`angry`/`hurry`/`praise`/
-`neutral` и соответствующий тон). Если модель недоступна, вернула битый JSON
-или отклонённый `goal`, транспилятор переходит на детерминированный fallback:
-без модели перевод невозможен, поэтому `goal` — первая фраза текста на языке
-источника, `out: ack`, `read`/`tone` из шкал. Флаг
+Цель модели принимается, только если делит хотя бы одно содержательное слово
+с входным текстом, поэтому выдуманные цели отклоняются. `read:` и `tone:`
+разрешаются всегда: валидное значение модели сохраняется, иначе они выводятся
+детерминированно из шкал (`angry`/`hurry`/`praise`/`neutral` и
+соответствующий тон). Если модель недоступна, вернула битый JSON или
+отклонённый `goal`, транспилятор переходит на детерминированный fallback:
+`goal` — первая фраза текста, `out: ack`, `read`/`tone` из шкал. Флаг
 `--no-model` включает этот офлайн-путь принудительно, `--with-quote` добавляет
 замаскированное отладочное `quote:`; перед выводом каждый пакет заново
 прогоняется через `parse()`.
@@ -434,7 +436,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # проверка пакетов, exit 0 = ок
 python3 -m microwire fmt examples/TASK.mw           # нормализация сериализатором
-python3 -m unittest discover -s tests -v            # 153 тестов
+python3 -m unittest discover -s tests -v            # 159 тестов
 ```
 
 Как библиотека:

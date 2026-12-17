@@ -448,15 +448,20 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         self.assertEqual(fields["no"], "x; y")
 
     def test_goal_out_truncated_to_limits(self):
-        long_goal = "слово " * 30
+        long_word = "слово" + "о" * 20
+        long_goal = "слово " + " ".join([long_word] * 9)
         long_out = "ответ " * 30
         result = transpile(
             "слово привет",
             meaning_fn=lambda t: {"goal": long_goal, "out": long_out},
         )
+        self.assertTrue(result.used_model)
         self.assertLessEqual(len(result.packet.fields["goal"]), 120)
         self.assertLessEqual(len(result.packet.fields["out"]), 120)
-        self.assertEqual(result.packet.fields["goal"], " ".join(["слово"] * 20))
+        self.assertEqual(
+            result.packet.fields["goal"],
+            "слово " + " ".join([long_word] * 4),
+        )
 
     def test_read_invalid_derived_from_scales(self):
         result = transpile(
@@ -726,12 +731,16 @@ class TestModelClient(unittest.TestCase):
         ):
             self.assertIn(needle, SYSTEM_PROMPT)
 
-    def test_system_prompt_requires_english_meaning_fields(self):
-        self.assertIn("ПО-АНГЛИЙСКИ", SYSTEM_PROMPT)
-        self.assertIn("goal — что человек хочет", SYSTEM_PROMPT)
-        self.assertIn("out — что вернуть", SYSTEM_PROMPT)
-        self.assertIn("must/no — на английском", SYSTEM_PROMPT)
-        self.assertIn("read и tone — уже латиница", SYSTEM_PROMPT)
+    def test_system_prompt_values_stay_in_source_language(self):
+        self.assertIn("НА ЯЗЫКЕ ИСХОДНОГО ТЕКСТА", SYSTEM_PROMPT)
+        self.assertIn("не переводи", SYSTEM_PROMPT)
+        self.assertIn("read и tone — латиница", SYSTEM_PROMPT)
+        self.assertIn("2–6", SYSTEM_PROMPT)
+        self.assertIn("1–10", SYSTEM_PROMPT)
+        self.assertNotIn("ПО-АНГЛИЙСКИ", SYSTEM_PROMPT)
+        self.assertNotIn("на английском", SYSTEM_PROMPT)
+        self.assertNotIn("finish the landing page", SYSTEM_PROMPT)
+        self.assertNotIn("short report", SYSTEM_PROMPT)
 
     def test_meaning_from_model_success(self):
         inner = {
@@ -1030,24 +1039,37 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
         self.assertTrue(parse(result.text).ok, parse(result.text).errors)
 
-    def test_english_model_goal_accepted_on_russian_text(self):
+    def test_english_model_goal_rejected_on_russian_text(self):
         result = transpile(
             "сделай отчёт по продажам за неделю",
             meaning_fn=lambda t: {
                 "goal": "finish the landing page",
                 "out": "report",
+            },
+        )
+        self.assertFalse(result.used_model)
+        self.assertIsNone(result.raw_meanings)
+        fields = result.packet.fields
+        self.assertEqual(fields["goal"], "сделай отчёт по продажам за неделю")
+        self.assertEqual(fields["out"], "ack")
+        self.assertEqual(fields["read"], "neutral")
+        for key in ("must", "no", "tone", "quote"):
+            self.assertNotIn(key, fields)
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_english_input_english_goal_sharing_content_word_accepted(self):
+        result = transpile(
+            "finish the landing page",
+            meaning_fn=lambda t: {
+                "goal": "finish landing page",
+                "out": "summary",
                 "read": "neutral",
-                "tone": "",
             },
         )
         self.assertTrue(result.used_model)
         self.assertIsNotNone(result.raw_meanings)
-        self.assertEqual(
-            result.packet.fields["goal"], "finish the landing page"
-        )
-        self.assertEqual(result.packet.fields["out"], "report")
-        self.assertEqual(result.packet.fields["read"], "neutral")
-        self.assertNotIn("tone", result.packet.fields)
+        self.assertEqual(result.packet.fields["goal"], "finish landing page")
+        self.assertEqual(result.packet.fields["out"], "summary")
         self.assertTrue(parse(result.text).ok, parse(result.text).errors)
 
     def test_cyrillic_garbage_model_goal_rejected(self):
@@ -1091,9 +1113,10 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
                 self.assertEqual(result.packet.fields["out"], "ack")
                 self.assertTrue(parse(result.text).ok, parse(result.text).errors)
 
-    def test_latin_goal_word_cap(self):
+    def test_goal_word_cap(self):
+        text = "one two three four five six seven eight nine ten"
         accepted = transpile(
-            "сделай отчёт",
+            text,
             meaning_fn=lambda t: {
                 "goal": "one two three four five six seven eight nine ten",
                 "out": "report",
@@ -1101,14 +1124,14 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         )
         self.assertTrue(accepted.used_model)
         rejected = transpile(
-            "сделай отчёт",
+            text,
             meaning_fn=lambda t: {
                 "goal": "one two three four five six seven eight nine ten eleven",
                 "out": "report",
             },
         )
         self.assertFalse(rejected.used_model)
-        self.assertEqual(rejected.packet.fields["goal"], "сделай отчёт")
+        self.assertEqual(rejected.packet.fields["goal"], text)
         self.assertEqual(rejected.packet.fields["out"], "ack")
 
     def test_good_model_goal_sharing_content_word_accepted(self):

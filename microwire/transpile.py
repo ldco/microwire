@@ -42,17 +42,18 @@ SYSTEM_PROMPT = (
     "без текста вокруг и без переносов строк. "
     'Схема: {"goal": "...", "out": "...", "must": [], "no": [], '
     '"read": "neutral", "tone": ""}. '
-    "Пиши значения goal, out, must, no ПО-АНГЛИЙСКИ (короткая английская фраза, "
-    "imperative): goal — что человек хочет (напр. 'finish the landing page'), "
-    "out — что вернуть (напр. 'short report'), must/no — на английском; "
-    "read и tone — уже латиница. "
-    "goal — короткая английская фраза, 2–6 слов (принимается 1–10, ≤120 символов); "
+    "Пиши значения goal, out, must, no НА ЯЗЫКЕ ИСХОДНОГО ТЕКСТА "
+    "(любой язык: русский текст — по-русски, английский — по-английски; "
+    "не переводи). "
+    "goal — что человек хочет, короткая императивная фраза, 2–6 слов "
+    "(принимается 1–10, ≤120 символов); "
     "out — что вернуть, коротко (≤120 символов); "
     "must — массив до 3 обязательных ограничений; "
     "no — массив до 3 запретов; "
+    "read и tone — латиница; "
     "read — одно слово из neutral|praise|sarcasm|angry|hurry|unclear; "
     "tone — директивы тона через запятую из [a-z_] (например no_fluff,action_first). "
-    "Не выдумывай слова, которых нет в тексте по смыслу. "
+    "Не выдумывай слова, которых нет в тексте. "
     "Числа не считать. Не придумывай данные. Пояснений не добавлять."
 )
 
@@ -144,7 +145,7 @@ _URGENT_RE = _word_boundary_alt(_URGENT_PATTERNS)
 # A content word for the meaning sanity check: a Unicode letter token of at
 # least 4 letters after lowercasing (SPEC §10.2).
 CONTENT_WORD_MIN = 4
-# Latin-only goal word cap for the sanity check (SPEC §10.2).
+# Goal word cap for the sanity check (SPEC §10.2).
 MAX_GOAL_WORDS = 10
 
 # Fallback goal segmentation / filler stripping (SPEC §10.2).
@@ -472,14 +473,12 @@ def _shares_content_word(goal: str, text: str) -> bool:
 def _clean_meaning(raw: Any, text: str) -> Optional[Dict[str, Any]]:
     """Validate and post-process a model meaning dict; None means fallback.
 
-    A model meaning is accepted when ``goal`` is non-empty and:
-
-    * Latin-only (no Cyrillic letters): 1..10 words after collapse and
-      truncation to GOAL_LIMIT — translated English goals cannot share words
-      with a Russian input, so overlap is not required (SPEC §10.2);
-    * contains Cyrillic letters: shares at least one content word with the
-      human input — a 0.5B model occasionally answers with an unrelated word
-      (e.g. «контроль»), and that must not reach the packet.
+    A model meaning is accepted only when ``goal`` is non-empty, contains at
+    least one letter, is 1..10 word tokens after collapse and truncation to
+    GOAL_LIMIT, and — regardless of script — shares at least one content word
+    with the human input: a 0.5B model occasionally answers with an unrelated
+    word (e.g. «контроль»), and a translated or invented goal must not reach
+    the packet (SPEC §10.2).
     """
 
     if not isinstance(raw, dict):
@@ -488,18 +487,18 @@ def _clean_meaning(raw: Any, text: str) -> Optional[Dict[str, Any]]:
     if not raw_goal:
         return None
     goal = _truncate_at_space(raw_goal, GOAL_LIMIT)
-    if _CYR_RE.search(goal):
-        if not _shares_content_word(goal, text):
-            return None
-    else:
-        # Require at least one verbatim Latin letter and count only tokens that
-        # contain a letter, so punctuation-only output ('...', '!!!', '—') is
-        # rejected (SPEC §10.2).
-        if not _LAT_RE.search(goal):
-            return None
-        words = [token for token in goal.split() if _WORD_RE.search(token)]
-        if not (1 <= len(words) <= MAX_GOAL_WORDS):
-            return None
+    # Require at least one letter and count only letter-bearing tokens, so
+    # punctuation-only output ('...', '!!!', '—') is rejected (SPEC §10.2).
+    if not _WORD_RE.search(goal):
+        return None
+    words = [token for token in goal.split() if _WORD_RE.search(token)]
+    if not (1 <= len(words) <= MAX_GOAL_WORDS):
+        return None
+    # The goal must be grounded in the input text for every script: a goal in
+    # the source language shares words with the input, a translated or
+    # hallucinated one does not (SPEC §10.2).
+    if not _shares_content_word(goal, text):
+        return None
     # Never emit raw profanity in the goal, even if the model echoed it.
     goal = _mask_profanity(goal)
     out = _truncate_at_space(_collapse(raw.get("out")), OUT_LIMIT) or "ack"
