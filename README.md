@@ -40,6 +40,48 @@ data stays out of the context — it travels as a reference (`@file:`, `@art:`,
 > Token savings depend on the tokenizer and the model pair: measure on yours
 > instead of trusting a multiplier.
 
+### Microwire and A2A
+
+Microwire is not a competitor to [A2A](https://a2a-protocol.org/) (Agent2Agent, the
+open standard under the Linux Foundation, v1.0.0) — it lives on a different layer
+and is meant to travel with it. **Microwire goes hand in hand with A2A, in step
+with the standard, not apart from it.** A2A carries the task between systems;
+Microwire keeps what the model reads short.
+
+- **A2A** is the network and inter-system contract: agent discovery via Agent Card,
+  task lifecycle (`submitted` / `working` / `input-required` / `completed` /
+  `failed` / `canceled`), status streaming, artifacts, security over
+  HTTPS/JSON-RPC/gRPC/REST.
+- **Microwire** is the dense text inside the message: header `@H`, operators
+  `TASK` / `OK` / `NEED` (plus `CTX ABORT ERR ASK SYNC`), fields
+  `in:` / `goal:` / `must:` / `no:` / `out:`, tables, mode markers
+  `~min/~std/~safe`, directions `h>m / m>h / m>m`. Its target is token economy
+  and predictability inside agent loops — what the model actually reads and
+  writes.
+
+A Microwire packet fits an A2A `TextPart` as `mediaType: text/x-microwire`, or
+an A2A `Artifact`, and its operators map onto the A2A task lifecycle:
+`TASK`/`CTX` → submitted/working, `NEED` → input-required, `OK` + `ref:`/`@art:`
+→ completed + Artifact, `ERR` → failed, `ABORT` → canceled. On the wire it can
+be declared as an A2A extension (`AgentCard.extensions`, versioned URI) so peers
+opt in via `A2A-Extensions`.
+
+What we take from A2A (in step with the standard, not against it): terminal states
+close a task, artifacts by reference by default, a capability passport (our
+`AgentProfile`), separate context and task ids. What stays A2A's job: transport,
+discovery, streaming, auth.
+
+Planned alignment with A2A, step by step:
+
+- **terminal states** — after `OK` / `ERR` / `ABORT` the `#id` branch is closed;
+  new packets go to a new `#id` (or `#id.N`);
+- **artifacts by reference by default** — `in:` / `sum:` carry `@art:` links,
+  not bodies (A2A's `includeArtifacts: false` default);
+- **capability passport** — `AgentProfile` (id, tier, max tokens, tables) grows
+  into a short profile packet an orchestrator can query instead of guessing;
+- **context vs task ids** — a chain context and a task are named separately,
+  so retries and branches do not lose the link.
+
 ### A request and a report
 
 ```text
@@ -197,6 +239,47 @@ no: full rewrite
 
 > Экономия токенов зависит от токенизатора и пары моделей: мерьте на своих,
 > не верьте множителю на слово.
+
+### Microwire и A2A
+
+Microwire — не конкурент [A2A](https://a2a-protocol.org/) (Agent2Agent, открытый
+стандарт под Linux Foundation, v1.0.0), а слой рядом: он живёт внутри сообщения
+и рассчитан на то, чтобы идти с A2A вместе. **Microwire идёт с A2A нога в ногу —
+в шаг со стандартом, а не отдельно от него.** A2A несёт задачу между системами,
+Microwire держит коротким то, что читает модель.
+
+- **A2A** — сетевой и межсистемный контракт: discovery через Agent Card, жизненный
+  цикл задачи (`submitted` / `working` / `input-required` / `completed` /
+  `failed` / `canceled`), стриминг статусов, артефакты, безопасность поверх
+  HTTPS/JSON-RPC/gRPC/REST.
+- **Microwire** — плотный текст внутри сообщения: заголовок `@H`, операторы
+  `TASK` / `OK` / `NEED` (плюс `CTX ABORT ERR ASK SYNC`), поля
+  `in:` / `goal:` / `must:` / `no:` / `out:`, таблицы, маркеры режима
+  `~min/~std/~safe`, направления `h>m / m>h / m>m`. Цель — экономия токенов и
+  предсказуемость в агентных циклах: то, что модель реально читает и пишет.
+
+Пакет Microwire помещается в A2A `TextPart` с `mediaType: text/x-microwire` или
+в `Artifact`, а операторы ложатся на жизненный цикл A2A: `TASK`/`CTX` →
+submitted/working, `NEED` → input-required, `OK` + `ref:`/`@art:` → completed +
+Artifact, `ERR` → failed, `ABORT` → canceled. В сети его можно объявить
+расширением A2A (`AgentCard.extensions`, версионированный URI) — пиры
+подключаются через `A2A-Extensions`.
+
+Что берём у A2A (в шаг со стандартом, не против него): терминальное состояние
+закрывает задачу, артефакты по ссылке по умолчанию, паспорт возможностей агента
+(наш `AgentProfile`), отдельные context и task id. Что остаётся на стороне A2A:
+транспорт, discovery, стриминг, auth.
+
+План подтягивания к A2A, шаг за шагом:
+
+- **терминальные состояния** — после `OK` / `ERR` / `ABORT` ветка `#id` закрыта;
+  новые пакеты — в новый `#id` (или `#id.N`);
+- **артефакты по ссылке по умолчанию** — в `in:` / `sum:` идут `@art:`-ссылки, а
+  не тела (как `includeArtifacts: false` у A2A);
+- **паспорт возможностей** — `AgentProfile` (id, tier, max токенов, таблицы)
+  вырастает в короткий пакет-профиль: оркестратор спрашивает, а не угадывает;
+- **context vs task id** — контекст цепочки и задача называются отдельно, чтобы
+  ретраи и ветки не теряли связку.
 
 ### Запрос и отчёт
 
