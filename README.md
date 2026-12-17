@@ -29,8 +29,7 @@ data stays out of the context — it travels as a reference (`@file:`, `@art:`,
 
 ### Why
 
-- **Fewer tokens on long chains.** Single-character markers (`@ # ^ ~`), short
-  English keys and comma tables instead of prose or repeated JSON keys.
+- **Fewer tokens than JSON and verbose prompts — measured, not claimed.** On the same content Microwire is 9–24% shorter than compact JSON (up to 50% vs pretty-printed JSON) and ~23% shorter than a realistic Russian task prompt; against terse telegraphic prose it breaks even. `h>m` packets cost more than the raw human message — that is the price of telemetry (`!u`). Numbers, method and tokenizers: [docs/BENCH.md](docs/BENCH.md).
 - **Survives messy model output.** Markdown fences are stripped, `@H` is found
   after an intro line, and free text becomes a fallback packet instead of an error.
 - **Predictable failure.** A packet that fails validation is rejected as a whole
@@ -260,9 +259,7 @@ no: full rewrite
 
 ### Зачем
 
-- **Меньше токенов на длинных цепочках.** Односимвольные маркеры (`@ # ^ ~`),
-  короткие английские ключи и таблицы через запятую вместо прозы и повторяющихся
-  JSON-ключей.
+- **Меньше токенов, чем JSON и многословный промпт — замерено, не заявлено.** На одном и том же смысле Microwire короче компактного JSON на 9–24% (до 50% против pretty-printed JSON) и на ~23% короче реалистичного русского промпта; против телеграфной прозы — паритет. Пакет `h>m` дороже сырого сообщения — это плата за телеметрию (`!u`). Цифры, метод и токенизаторы: [docs/BENCH.md](docs/BENCH.md).
 - **Не ломается от мусора в ответе модели.** Markdown-обёртка снимается, `@H`
   находится после вводной фразы, а свободный текст превращается в fallback-пакет,
   а не в исключение.
