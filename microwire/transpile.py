@@ -3,8 +3,8 @@
 Two halves with a hard boundary:
 
 * deterministic code (stdlib only) computes the human-state scales
-  ``!u[...]``, text signatures ``sig:``, the masked ``quote:`` and assembles
-  the packet;
+  ``!u[...]``, text signatures ``sig:``, the masked ``quote:`` (optional debug
+  field, omitted by default) and assembles the packet;
 * a light local model (ollama, ``qwen2.5:0.5b`` by default) only supplies
   meaning: ``goal``, ``out``, ``must``, ``no``, ``read``, ``tone``. Numbers
   never come from the model.
@@ -54,6 +54,15 @@ SYSTEM_PROMPT = (
 
 # Body field order emitted by the transpiler (SPEC §10.3, TZ-transpiler §6).
 _FIELD_ORDER = ("sig", "quote", "goal", "out", "must", "no", "read", "tone")
+
+# Deterministic tone directive derived from ``read:`` when the model gave none
+# (SPEC §10.2). Empty mapping -> tone omitted.
+_TONE_BY_READ = {
+    "angry": "calm,action_first",
+    "hurry": "no_fluff,action_first",
+    "praise": "warm",
+    "neutral": "",
+}
 
 # ---------------------------------------------------------------------------
 # Dictionaries and regexes (TZ-transpiler §4)
@@ -389,11 +398,45 @@ def _clean_list(value: Any, limit: int = 3) -> List[str]:
 
 
 def _clean_read(value: Any) -> str:
+    """Return a valid ``read:`` value, or "" when missing/invalid.
+
+    An empty result means "derive from scales": the transpiler always emits a
+    non-empty ``read:`` (SPEC §10.2).
+    """
+
     raw = _collapse(value).lower()
     if not raw:
         return ""
     raw = raw[:READ_LIMIT]
-    return raw if raw in READ_VOCAB else "unclear"
+    return raw if raw in READ_VOCAB else ""
+
+
+def _derive_read(analysis: Analysis) -> str:
+    """Deterministic ``read:`` fallback from scales (SPEC §10.2)."""
+
+    if analysis.prof or analysis.scales.get("ang", 0) >= 60:
+        return "angry"
+    if analysis.scales.get("urg", 0) >= 60:
+        return "hurry"
+    if analysis.scales.get("sat", 0) >= 60:
+        return "praise"
+    return "neutral"
+
+
+def _derive_tone(read: str) -> str:
+    """Deterministic ``tone:`` fallback from ``read:`` (SPEC §10.2)."""
+
+    return _TONE_BY_READ.get(read, "")
+
+
+def _resolve_read_tone(
+    read: str, tone: str, analysis: Analysis
+) -> "tuple[str, str]":
+    """Keep a valid model read/tone; derive what is missing (SPEC §10.2)."""
+
+    resolved_read = read if read in READ_VOCAB else _derive_read(analysis)
+    resolved_tone = tone or _derive_tone(resolved_read)
+    return resolved_read, resolved_tone
 
 
 def _clean_tone(value: Any) -> str:
@@ -529,7 +572,14 @@ def _first_phrase(text: Any) -> str:
 
 
 def _fallback_meaning(text: Any) -> Meaning:
-    return Meaning(goal=_first_phrase(text), out="ack")
+    analysis = analyze(_normalize_text(text))
+    read = _derive_read(analysis)
+    return Meaning(
+        goal=_first_phrase(text),
+        out="ack",
+        read=read,
+        tone=_derive_tone(read),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -681,8 +731,14 @@ def transpile(
     timeout: float = 10.0,
     use_model: bool = True,
     meaning_fn: Optional[Callable[[str], Any]] = None,
+    include_quote: bool = False,
 ) -> TranspileResult:
-    """Turn human text into a validated Microwire ``h>m`` packet."""
+    """Turn human text into a validated Microwire ``h>m`` packet.
+
+    The body leads with ``!u[...]``, then ``sig:``, ``goal:``, ``out:``,
+    ``must:``, ``no:``, ``read:``, ``tone:``. The masked ``quote:`` is an
+    optional debug field and is omitted unless ``include_quote=True``.
+    """
 
     if op not in OPERATORS:
         raise ValueError("unknown operator: {0}".format(op))
@@ -723,20 +779,22 @@ def transpile(
     else:
         meaning = _fallback_meaning(normalized)
 
+    read, tone = _resolve_read_tone(meaning.read, meaning.tone, analysis)
+
     fields: Dict[str, str] = {}
     if analysis.signals:
         fields["sig"] = ",".join(analysis.signals)
-    fields["quote"] = analysis.quote
+    if include_quote:
+        fields["quote"] = analysis.quote
     fields["goal"] = meaning.goal
     fields["out"] = meaning.out
     if meaning.must:
         fields["must"] = "; ".join(meaning.must)
     if meaning.no:
         fields["no"] = "; ".join(meaning.no)
-    if meaning.read:
-        fields["read"] = meaning.read
-    if meaning.tone:
-        fields["tone"] = meaning.tone
+    fields["read"] = read
+    if tone:
+        fields["tone"] = tone
 
     header = WireHeader(
         from_=sender,

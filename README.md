@@ -107,7 +107,8 @@ c.ts,4,W,any_type
 v1.1 adds an optional direction marker after `~mode` — who is talking to whom:
 
 - `h>m` — human → machine: meaning (`goal`/`must`/`no`/`out`) plus telemetry
-  `!u[...]`, `sig:`, `quote:`, `read:`, `tone:`. `quote:` is required.
+  `!u[...]`, `sig:`, `read:`, `tone:`. `quote:` is an optional debug field,
+  omitted by the transpiler by default.
 - `m>h` — machine → human: short `sum:` and `ref:` links; no human fields.
 - `m>m` — machine → machine: plain contract (`in`/`goal`/`out`/`ref`).
 - omitted — treated as `m>m`; any other marker is `E_MODE`.
@@ -119,7 +120,6 @@ in `h>m`, otherwise `E_MODE`. They live in the body, not in the header.
 @H u->hermes #t88 TASK ^2 ~std h>m
 !u[ang:0,irr:0,sat:92,frz:15]
 sig: warm
-quote: о, молодец, то что надо, спассибо
 goal: confirm result matches expectation
 tone: confirm_keep_direction
 out: ack 1line
@@ -134,30 +134,39 @@ out: ack 1line
 - **`sig:` — text signatures** from a closed vocabulary: `caps`, `prof`,
   `typo`, `burst`, `warm` (comma-separated); unknown signature is `E_U`.
   Profanity itself is never carried in the packet — only `sig:prof` plus scales.
-- **`quote:` — quote.** One line of the human's raw text (up to 240 chars):
-  the evidence of tone, so the receiver can tell praise from sarcasm.
+- **`quote:` — optional debug quote.** One line of the human's masked raw text
+  (up to 240 chars). The transpiler does not emit it by default — raw human
+  text is not carried in the packet; enable it explicitly for debugging
+  (`include_quote=True` / `--with-quote`).
 - **`read:` — transpiler hypothesis** about the human's reaction (one line).
-  Marked as a hypothesis; the receiver may override it.
-- **`tone:` — reply tone directive**, e.g. `no_fluff,action_first`.
+  Marked as a hypothesis; the receiver may override it. The transpiler always
+  emits it (model value when valid, otherwise derived from the scales).
+- **`tone:` — reply tone directive**, e.g. `no_fluff,action_first`. Derived
+  from `read:` when the model gives none.
 
 **Rule of understanding.** Understanding the reaction is the receiver's job: it
-reads `quote:`, `sig:`, `!u[...]`, `read:` and its own context and picks the
-action and tone. A light transpiler supplies the meaning and the hypothesis
-`read:`; code supplies the scales. Numbers without a quote are not enough:
-«о, молодец» (`sat:92`) and «о, молодец, конечно» (`sat:92`) are opposites.
+reads `sig:`, `!u[...]`, `read:`, the meaning fields and its own context and
+picks the action and tone. A light transpiler supplies the meaning and the
+hypothesis `read:`; code supplies the scales and signatures. The raw human
+text stays out of the packet by default.
 
 ### Transpiler
 
 `python3 -m microwire transpile` turns a human message into a validated `h>m`
-packet. Code — not the model — measures the human state: `!u[...]` scales
-(`ang`, `irr`, `sat`, `frz`, `urg`), `sig:`, and `quote:` with profanity
-masked. A small local model (`qwen2.5:0.5b` via ollama) only supplies meaning —
-`goal`, `out`, `must`, `no`, `read`, `tone` — and never computes numbers.
+packet: it translates the meaning instead of copying the human text. Code — not
+the model — measures the human state: `!u[...]` scales (`ang`, `irr`, `sat`,
+`frz`, `urg`) and `sig:`; the raw quote is an optional debug field. A small
+local model (`qwen2.5:0.5b` via ollama) only supplies meaning — `goal`, `out`,
+`must`, `no`, `read`, `tone` — and never computes numbers.
 
-If the model is unavailable, returns broken JSON or an empty goal, the
-transpiler falls back to deterministic code: the first phrase of the text
-becomes `goal`, `out: ack`, and the rest is omitted. `--no-model` forces that
-offline path; every packet is re-parsed and validated before it is printed.
+`read:` and `tone:` are always resolved: a valid model value is preserved;
+otherwise they are derived deterministically from the scales (`angry`/`hurry`/
+`praise`/`neutral`, plus the matching tone directive). If the model is
+unavailable, returns broken JSON or an empty goal, the transpiler falls back to
+deterministic code: the first phrase of the text becomes `goal`, `out: ack`,
+and `read`/`tone` come from the scales. `--no-model` forces that offline path;
+`--with-quote` adds the masked debug `quote:`; every packet is re-parsed and
+validated before it is printed.
 
 ```bash
 echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpile \
@@ -174,7 +183,8 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
   `~safe` for a weak one (adds `must:` checklist and `no:` bans).
 - **Direction (v1.1)** — optional `h>m`, `m>h`, `m>m` after `~mode`; omitted = `m>m`.
 - **Body keys** — `in goal out must no ref sum ask max err`; in `h>m` also
-  `quote sig read tone`; unknown keys go to `extras`, they don't break the parser.
+  `sig read tone` and optional debug `quote`; unknown keys go to `extras`,
+  they don't break the parser.
 - **Tables** — `@tbl[name:col1,col2,...]`; cells split on `,`, escape with
   `\,` `\\` `\n`, CSV quotes supported; field count must match the columns.
 - **References** — `@file:<path>[#Lx-y]`, `@art:<id>`, `@mem:<key>`,
@@ -193,7 +203,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # validate packets, exit 0 = ok
 python3 -m microwire fmt examples/TASK.mw           # normalize via the serializer
-python3 -m unittest discover -s tests -v            # 120 tests
+python3 -m unittest discover -s tests -v            # 153 tests
 ```
 
 Library use:
@@ -326,7 +336,8 @@ c.ts,4,W,any_type
 v1.1 добавляет в заголовок необязательный маркер направления после `~mode` — кто кому пишет:
 
 - `h>m` — человек → машина: смысл (`goal`/`must`/`no`/`out`) плюс телеметрия
-  `!u[...]`, `sig:`, `quote:`, `read:`, `tone:`. Поле `quote:` обязательно.
+  `!u[...]`, `sig:`, `read:`, `tone:`. Поле `quote:` опционально и отладочное:
+  транспилятор по умолчанию его не пишет.
 - `m>h` — машина → человек: короткий `sum:` и ссылки `ref:`; человеческих полей нет.
 - `m>m` — машина → машина: сухой контракт (`in`/`goal`/`out`/`ref`).
 - без маркера — трактуется как `m>m`; любой другой маркер — `E_MODE`.
@@ -338,7 +349,6 @@ v1.1 добавляет в заголовок необязательный ма�
 @H u->hermes #t88 TASK ^2 ~std h>m
 !u[ang:0,irr:0,sat:92,frz:15]
 sig: warm
-quote: о, молодец, то что надо, спассибо
 goal: confirm result matches expectation
 tone: confirm_keep_direction
 out: ack 1line
@@ -352,30 +362,38 @@ out: ack 1line
 - **`sig:` — сигнатуры текста** из закрытого словаря: `caps`, `prof`, `typo`,
   `burst`, `warm` (через запятую); неизвестная сигнатура — `E_U`. Сам мат в
   пакет не переносится — только `sig:prof` и шкалы.
-- **`quote:` — цитата.** Одна строка сырого текста человека (до 240 символов):
-  улика тона, по которой получатель отличает похвалу от сарказма.
+- **`quote:` — отладочная цитата (опционально).** Одна строка замаскированного
+  сырого текста человека (до 240 символов). Транспилятор по умолчанию её не
+  пишет — сырой текст человека в пакет не переносится; включается явно
+  (`include_quote=True` / `--with-quote`).
 - **`read:` — гипотеза транспилятора** о реакции человека (одна строка).
-  Помечена как гипотеза: получатель вправе переопределить.
+  Помечена как гипотеза: получатель вправе переопределить. Транспилятор пишет
+  её всегда (валидное значение модели либо вывод из шкал).
 - **`tone:` — директива тона ответа**, например `no_fluff,action_first`.
+  Если модель не дала тон, он выводится из `read:`.
 
 **Правило понимания.** Понимание реакции — обязанность агента-получателя: он
-читает `quote:`, `sig:`, `!u[...]`, `read:` и свой контекст и сам выбирает
-действие и тон. Лёгкий транспилятор даёт смысл и гипотезу `read:`, код — шкалы.
-Цифры без цитаты недостаточны: «о, молодец» (`sat:92`) и «о, молодец, конечно»
-(`sat:92`) — противоположны.
+читает `sig:`, `!u[...]`, `read:`, поля смысла и свой контекст и сам выбирает
+действие и тон. Лёгкий транспилятор даёт смысл и гипотезу `read:`, код — шкалы
+и сигнатуры. Сырой текст человека по умолчанию в пакет не попадает.
 
 ### Транспилятор
 
 `python3 -m microwire transpile` превращает сообщение человека в проверенный
-пакет `h>m`. Шкалы состояния человека `!u[...]` (`ang`, `irr`, `sat`, `frz`,
-`urg`), `sig:` и `quote:` с замаскированным матом считает код, а не модель.
-Лёгкая локальная модель (`qwen2.5:0.5b` через ollama) даёт только смысл —
-`goal`, `out`, `must`, `no`, `read`, `tone` — и никогда не считает числа.
+пакет `h>m`: переводит смысл, а не копирует текст человека. Шкалы состояния
+человека `!u[...]` (`ang`, `irr`, `sat`, `frz`, `urg`) и `sig:` считает код, а
+не модель; сырая цитата — отладочное поле. Лёгкая локальная модель
+(`qwen2.5:0.5b` через ollama) даёт только смысл — `goal`, `out`, `must`, `no`,
+`read`, `tone` — и никогда не считает числа.
 
-Если модель недоступна, вернула битый JSON или пустой `goal`, транспилятор
-переходит на детерминированный fallback: `goal` — первая фраза текста,
-`out: ack`, остальное опускается. Флаг `--no-model` включает этот офлайн-путь
-принудительно; перед выводом каждый пакет заново прогоняется через `parse()`.
+`read:` и `tone:` разрешаются всегда: валидное значение модели сохраняется,
+иначе они выводятся детерминированно из шкал (`angry`/`hurry`/`praise`/
+`neutral` и соответствующий тон). Если модель недоступна, вернула битый JSON
+или пустой `goal`, транспилятор переходит на детерминированный fallback:
+`goal` — первая фраза текста, `out: ack`, `read`/`tone` из шкал. Флаг
+`--no-model` включает этот офлайн-путь принудительно, `--with-quote` добавляет
+замаскированное отладочное `quote:`; перед выводом каждый пакет заново
+прогоняется через `parse()`.
 
 ```bash
 echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpile \
@@ -391,7 +409,8 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
   `~safe` для слабой (добавляет чек-лист `must:` и запреты `no:`).
 - **Направление (v1.1)** — необязательный `h>m`, `m>h`, `m>m` после `~mode`; нет маркера = `m>m`.
 - **Ключи тела** — `in goal out must no ref sum ask max err`; в `h>m` ещё
-  `quote sig read tone`; неизвестные ключи уходят в `extras` и не ломают парсер.
+  `sig read tone` и опциональное отладочное `quote`; неизвестные ключи уходят
+  в `extras` и не ломают парсер.
 - **Таблицы** — `@tbl[name:col1,col2,...]`; ячейки через `,`, экранирование
   `\,` `\\` `\n`, поддержаны CSV-кавычки; число полей строки = числу колонок.
 - **Ссылки** — `@file:<path>[#Lx-y]`, `@art:<id>`, `@mem:<key>`, `@env:<VAR>`;
@@ -412,7 +431,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # проверка пакетов, exit 0 = ок
 python3 -m microwire fmt examples/TASK.mw           # нормализация сериализатором
-python3 -m unittest discover -s tests -v            # 120 тестов
+python3 -m unittest discover -s tests -v            # 153 тестов
 ```
 
 Как библиотека:

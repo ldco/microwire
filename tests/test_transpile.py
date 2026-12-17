@@ -308,7 +308,6 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         "@H u->hermes #t88 TASK ^2 ~std h>m\n"
         "!u[ang:0,irr:0,sat:70,frz:15,urg:0]\n"
         "sig: typo,warm\n"
-        "quote: о, молодец, то что надо, спассибо\n"
         "goal: принять спассибо\n"
         "out: ack 1line\n"
         "must: коротко; без воды\n"
@@ -338,6 +337,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         self.assertEqual(result.text, self.GOLDEN)
         self.assertEqual(result.raw_meanings, meaning)
         self.assertEqual(result.packet.human, result.analysis.scales)
+        self.assertNotIn("quote", result.packet.fields)
         header = result.packet.header
         self.assertEqual(header.from_, "u")
         self.assertEqual(header.to, "hermes")
@@ -362,6 +362,33 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         )
         lines = result.text.splitlines()
         self.assertEqual(lines[0], "@H u->hermes #t88 TASK ^2 ~std h>m")
+        self.assertTrue(lines[1].startswith("!u["))
+        self.assertFalse(any(line.startswith("quote:") for line in lines))
+        positions = {}
+        for prefix in ("sig:", "goal:", "out:", "must:", "no:", "read:", "tone:"):
+            matches = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+            self.assertEqual(len(matches), 1, prefix)
+            positions[prefix] = matches[0]
+        self.assertEqual(
+            [positions[p] for p in ("sig:", "goal:", "out:", "must:", "no:", "read:", "tone:")],
+            sorted(positions.values()),
+        )
+
+    def test_body_field_order_with_quote_after_sig(self):
+        result = transpile(
+            "о, молодец, то что надо, спассибо",
+            task_id="t88",
+            include_quote=True,
+            meaning_fn=lambda t: {
+                "goal": "молодец",
+                "out": "o",
+                "must": ["m"],
+                "no": ["n"],
+                "read": "praise",
+                "tone": "tone_x",
+            },
+        )
+        lines = result.text.splitlines()
         self.assertTrue(lines[1].startswith("!u["))
         positions = {}
         for prefix in ("sig:", "quote:", "goal:", "out:", "must:", "no:", "read:", "tone:"):
@@ -431,7 +458,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         self.assertLessEqual(len(result.packet.fields["out"]), 120)
         self.assertEqual(result.packet.fields["goal"], " ".join(["слово"] * 20))
 
-    def test_read_invalid_becomes_unclear(self):
+    def test_read_invalid_derived_from_scales(self):
         result = transpile(
             "привет",
             meaning_fn=lambda t: {
@@ -442,7 +469,9 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
             },
         )
         fields = result.packet.fields
-        self.assertEqual(fields["read"], "unclear")
+        # Invalid read -> deterministic derivation (neutral scales -> neutral);
+        # a valid model tone is preserved.
+        self.assertEqual(fields["read"], "neutral")
         self.assertEqual(fields["tone"], "no_fluff,action_first")
         self.assertLessEqual(len(fields["tone"]), 60)
         self.assertRegex(fields["tone"], r"^[a-z_,]+$")
@@ -468,9 +497,9 @@ class TestTranspileFallback(unittest.TestCase):
     FALLBACK_TEXT = (
         "@H u->hermes #t1 TASK ^2 ~std h>m\n"
         "!u[ang:0,irr:0,sat:0,frz:0,urg:0]\n"
-        "quote: сделай отчёт. подробно\n"
         "goal: сделай отчёт\n"
         "out: ack\n"
+        "read: neutral\n"
     )
 
     def test_bad_meaning_values_fallback(self):
@@ -493,7 +522,8 @@ class TestTranspileFallback(unittest.TestCase):
                 fields = result.packet.fields
                 self.assertEqual(fields["goal"], "сделай отчёт")
                 self.assertEqual(fields["out"], "ack")
-                for key in ("must", "no", "read", "tone"):
+                self.assertEqual(fields["read"], "neutral")
+                for key in ("must", "no", "tone", "quote"):
                     self.assertNotIn(key, fields)
 
     def test_meaning_fn_exception_fallback(self):
@@ -556,7 +586,8 @@ class TestTranspileFallback(unittest.TestCase):
                 self.assertTrue(parse(result.text).ok)
                 self.assertEqual(result.packet.fields["goal"], "Сделай отчёт")
                 self.assertEqual(result.packet.fields["out"], "ack")
-                for key in ("must", "no", "read", "tone"):
+                self.assertEqual(result.packet.fields["read"], "neutral")
+                for key in ("must", "no", "tone", "quote"):
                     self.assertNotIn(key, result.packet.fields)
 
     def test_meaning_from_model_fallback(self):
@@ -570,7 +601,7 @@ class TestTranspileFallback(unittest.TestCase):
         self.assertEqual(meaning.out, "ack")
         self.assertEqual(meaning.must, [])
         self.assertEqual(meaning.no, [])
-        self.assertEqual(meaning.read, "")
+        self.assertEqual(meaning.read, "neutral")
         self.assertEqual(meaning.tone, "")
 
 
@@ -787,6 +818,48 @@ class TestCliTranspile(unittest.TestCase):
         self.assertIn("h>m", proc.stdout.splitlines()[0])
         self.assertIn("goal: сделай отчёт", proc.stdout)
         self.assertIn("out: ack", proc.stdout)
+        self.assertIn("read: neutral", proc.stdout)
+        self.assertNotIn("quote:", proc.stdout)
+        self.assertTrue(parse(proc.stdout).ok)
+
+    def test_cli_with_quote_flag(self):
+        proc = run_cli(
+            "transpile",
+            "--from",
+            "u",
+            "--to",
+            "hermes",
+            "--id",
+            "t1",
+            "--no-model",
+            "--with-quote",
+            "-",
+            input_text="ты что, бля, сделал?",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("quote: ты что, б***, сделал?", proc.stdout)
+        self.assertIsNone(PROF_CHECK_RE.search(proc.stdout))
+        self.assertTrue(parse(proc.stdout).ok)
+
+    def test_cli_default_omits_quote_and_raw_text(self):
+        proc = run_cli(
+            "transpile",
+            "--from",
+            "u",
+            "--to",
+            "hermes",
+            "--id",
+            "t1",
+            "--no-model",
+            "-",
+            input_text="Блядь!!! Доделай уже наконец",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("quote:", proc.stdout)
+        self.assertNotIn("Блядь", proc.stdout)
+        self.assertIn("read: angry", proc.stdout)
+        self.assertIn("tone: calm,action_first", proc.stdout)
+        self.assertIsNone(PROF_CHECK_RE.search(proc.stdout))
         self.assertTrue(parse(proc.stdout).ok)
 
     def test_cli_file_input(self):
@@ -899,7 +972,9 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertEqual(fields["goal"], "Доделай уже наконец")
         self.assertIn("Доделай", fields["goal"])
         self.assertEqual(fields["out"], "ack")
-        for key in ("must", "no", "read", "tone"):
+        self.assertEqual(fields["read"], "angry")
+        self.assertEqual(fields["tone"], "calm,action_first")
+        for key in ("must", "no", "quote"):
             self.assertNotIn(key, fields)
         self.assertIsNone(PROF_CHECK_RE.search(fields["goal"]))
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
@@ -912,13 +987,41 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         fields = result.packet.fields
         self.assertEqual(fields["goal"], "Доделай уже наконец")
         self.assertEqual(fields["out"], "ack")
+        self.assertEqual(fields["read"], "angry")
+        self.assertEqual(fields["tone"], "calm,action_first")
+        self.assertNotIn("quote", fields)
         self.assertTrue(parse(result.text).ok, parse(result.text).errors)
-        # Quote and goal mask profanity; the packet text has no raw profanity.
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        self.assertNotIn("Блядь", result.text)
+
+    def test_angry_text_include_quote_debug_field(self):
+        result = transpile(self.ANGRY_TEXT, use_model=False, include_quote=True)
+        fields = result.packet.fields
         self.assertIn("Б***", fields["quote"])
         self.assertIn("п***", fields["quote"])
         self.assertIsNone(PROF_CHECK_RE.search(fields["quote"]))
         self.assertIsNone(PROF_CHECK_RE.search(fields["goal"]))
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        self.assertNotIn("Блядь", result.text)
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_angry_text_exact_default_packet(self):
+        result = transpile(self.ANGRY_TEXT, use_model=False)
+        self.assertEqual(
+            result.text,
+            "@H u->hermes #t1 TASK ^2 ~std h>m\n"
+            "!u[ang:87,irr:25,sat:0,frz:100,urg:43]\n"
+            "sig: prof,typo,burst\n"
+            "goal: Доделай уже наконец\n"
+            "out: ack\n"
+            "read: angry\n"
+            "tone: calm,action_first\n",
+        )
+        self.assertNotIn("quote:", result.text)
+        self.assertNotIn("Блядь", result.text)
+        self.assertNotIn("пиздец", result.text.lower())
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
 
     def test_good_model_goal_sharing_content_word_accepted(self):
         result = transpile(
@@ -1007,7 +1110,7 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         )
         for text, expected, raw_stem in cases:
             with self.subTest(text=text):
-                result = transpile(text, use_model=False)
+                result = transpile(text, use_model=False, include_quote=True)
                 fields = result.packet.fields
                 for field_name in ("goal", "quote"):
                     value = fields[field_name]
@@ -1016,6 +1119,123 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
                     self.assertIsNone(PROF_CHECK_RE.search(value))
                     self.assertNotIn(raw_stem, value.lower())
                 self.assertIsNone(PROF_CHECK_RE.search(result.text))
+                parsed = parse(result.text)
+                self.assertTrue(parsed.ok, parsed.errors)
+
+
+class TestReadToneAndQuoteDefaults(unittest.TestCase):
+    """SPEC §10.2/§10.3: quote is debug-only, read/tone are always resolved."""
+
+    def test_default_output_has_no_quote_line(self):
+        result = transpile("сделай отчёт. подробно", use_model=False)
+        self.assertFalse(any(line.startswith("quote:") for line in result.text.splitlines()))
+        self.assertNotIn("quote", result.packet.fields)
+        # analyze() still computes the masked quote for debug callers.
+        self.assertIn("***", analyze("Блядь!!! сделай отчёт").quote)
+
+    def test_default_output_has_no_raw_human_text_or_profanity(self):
+        text = "Блядь ну что это за пиздец!!! Доделай уже наконец !!!!!!"
+        result = transpile(text, use_model=False)
+        self.assertNotIn("quote:", result.text)
+        self.assertNotIn("Блядь", result.text)
+        self.assertNotIn("пиздец", result.text.lower())
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_include_quote_emits_masked_quote(self):
+        result = transpile("ты что, бля, сделал?", use_model=False, include_quote=True)
+        self.assertEqual(result.packet.fields["quote"], "ты что, б***, сделал?")
+        self.assertIn("quote: ты что, б***, сделал?", result.text)
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_read_tone_fallback_neutral(self):
+        result = transpile("ок", use_model=False)
+        self.assertEqual(result.packet.fields["read"], "neutral")
+        self.assertNotIn("tone", result.packet.fields)
+        self.assertNotIn("tone:", result.text)
+
+    def test_read_tone_fallback_praise(self):
+        result = transpile("о, молодец, то что надо, спассибо", use_model=False)
+        self.assertEqual(result.packet.fields["read"], "praise")
+        self.assertEqual(result.packet.fields["tone"], "warm")
+        self.assertIn("tone: warm", result.text)
+
+    def test_read_tone_fallback_hurry(self):
+        result = transpile("СРОЧНО!!! всё сломалось", use_model=False)
+        self.assertEqual(result.packet.fields["read"], "hurry")
+        self.assertEqual(result.packet.fields["tone"], "no_fluff,action_first")
+        self.assertIn("tone: no_fluff,action_first", result.text)
+
+    def test_read_tone_fallback_angry(self):
+        result = transpile("Блядь!!! сделай отчёт", use_model=False)
+        self.assertEqual(result.packet.fields["read"], "angry")
+        self.assertEqual(result.packet.fields["tone"], "calm,action_first")
+        self.assertIn("tone: calm,action_first", result.text)
+
+    def test_model_valid_read_and_tone_preserved(self):
+        result = transpile(
+            "сделай отчёт",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "diff",
+                "read": "sarcasm",
+                "tone": "dry",
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["read"], "sarcasm")
+        self.assertEqual(result.packet.fields["tone"], "dry")
+
+    def test_model_valid_unclear_read_preserved_and_no_tone(self):
+        result = transpile(
+            "сделай отчёт",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "diff",
+                "read": "unclear",
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["read"], "unclear")
+        self.assertNotIn("tone", result.packet.fields)
+
+    def test_model_read_kept_and_tone_derived_when_missing(self):
+        result = transpile(
+            "Блядь ну что это за пиздец!!! Доделай уже наконец !!!!!!",
+            meaning_fn=lambda t: {
+                "goal": "Доделай уже наконец",
+                "out": "ack",
+                "read": "angry",
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["read"], "angry")
+        self.assertEqual(result.packet.fields["tone"], "calm,action_first")
+
+    def test_invalid_model_read_derived_from_scales(self):
+        result = transpile(
+            "Блядь ну что это за пиздец!!! Доделай уже наконец !!!!!!",
+            meaning_fn=lambda t: {
+                "goal": "Доделай уже наконец",
+                "out": "ack",
+                "read": "smug",
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["read"], "angry")
+        self.assertEqual(result.packet.fields["tone"], "calm,action_first")
+
+    def test_derived_tone_passes_parser_validation(self):
+        for text in (
+            "ок",
+            "о, молодец, то что надо, спассибо",
+            "СРОЧНО!!! всё сломалось",
+            "Блядь!!! сделай отчёт",
+        ):
+            with self.subTest(text=text):
+                result = transpile(text, use_model=False)
+                self.assertTrue(bool(result.packet.fields["read"]))
                 parsed = parse(result.text)
                 self.assertTrue(parsed.ok, parsed.errors)
 

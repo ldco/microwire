@@ -579,12 +579,10 @@ def parse(
                     )
                 )
     else:
+        # quote: is an optional debug field in h>m (SPEC §2.1): when present
+        # it must still fit the 240-char limit.
         quote_value = fields.get("quote", "").strip()
-        if not quote_value:
-            errors.append(
-                format_issue(E_MISSING, "h>m requires quote:", header_line_no)
-            )
-        elif len(quote_value) > _QUOTE_MAX_CHARS:
+        if quote_value and len(quote_value) > _QUOTE_MAX_CHARS:
             errors.append(
                 format_issue(
                     E_U,

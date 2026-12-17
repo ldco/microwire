@@ -933,11 +933,11 @@ class TestDirectionModes(unittest.TestCase):
         self.assertEqual(r2.packet.human, r.packet.human)
         self.assertEqual(r2.packet.fields.get("quote"), "о, молодец, то что надо, спассибо")
 
-    def test_h2m_requires_quote(self):
+    def test_h2m_quote_is_optional(self):
         text = "@H u->hermes #t1 TASK ^2 ~min h>m\nout: x\n"
         r = parse(text)
-        self.assertFalse(r.ok)
-        self.assertTrue(has_code(r.errors, E_MISSING), r.errors)
+        self.assertTrue(r.ok, r.errors)
+        self.assertNotIn("quote", r.packet.fields)
 
     def test_human_fields_forbidden_outside_h2m(self):
         for extra in ("quote: hi\n", "sig: warm\n", "read: angry\n", "tone: no_fluff\n", "!u[sat:5]\n"):

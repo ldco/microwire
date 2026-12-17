@@ -163,6 +163,7 @@ def _cmd_transpile(args: argparse.Namespace) -> int:
             host=args.host,
             timeout=args.timeout,
             use_model=not args.no_model,
+            include_quote=args.with_quote,
         )
     except (ValueError, RuntimeError) as exc:
         print("microwire transpile: {0}".format(exc), file=sys.stderr)
@@ -226,6 +227,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-model",
         action="store_true",
         help="code-only transpiling (fallback meaning, no network)",
+    )
+    transpile_cmd.add_argument(
+        "--with-quote",
+        action="store_true",
+        help="include the masked quote: debug field (omitted by default)",
     )
     transpile_cmd.add_argument(
         "file", help="text file to transpile, or - to read stdin"
