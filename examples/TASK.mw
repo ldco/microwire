@@ -1,5 +1,5 @@
 @H v1 orch->sub:auth #t14.1 TASK ^1 ~min
-in: @file:SPEC.md#L1-10
+in: @file:docs/SPEC.md#L1-10
 goal: fix token exp validation
 out: diff + 1line root
 no: full rewrite

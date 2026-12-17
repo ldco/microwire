@@ -252,7 +252,8 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 ### Repository layout
 
 ```text
-SPEC.md                 protocol canon, v1.1
+docs/SPEC.md            protocol canon, v1.2.1 (single standard, one-line @H=1|f=..|t=..)
+docs/SPEC-v1.7-old.md   previous v1.0-v1.7 line (format the engine currently implements)
 docs/TZ-engine.md       engine brief (what the implementation must do)
 docs/TZ-transpiler.md   transpiler brief (h>m algorithm, prompt, CLI, tests)
 microwire/              Python engine: types, parser, serializer, policy, refs, transpile, humanize, harness, cli
@@ -264,8 +265,11 @@ logo_readme.svg         README banner
 
 ### Status
 
-v1.1 draft canon. The wire format is small enough to read in one sitting; changes
-come through PRs and are recorded in the `Изменения` section of `SPEC.md`.
+Canon is MW v1.2.1 (`docs/SPEC.md`): one-line packets `@H=1|f=..|t=..|op=TASK|...|@tbl=name(cols)//rows`,
+deltas `+`/`~`/`-`, ERR codes `E_PARSE|E_SCHEMA|E_MISSING|E_BUDGET|E_STALE`.
+The Python engine and the 225 tests still implement the previous v1.7-old format
+(`docs/SPEC-v1.7-old.md`; `check` of a v1.2.1 packet returns `W_FALLBACK`, exit 1) until
+the port to v1.2.1 lands. Superseded drafts: `docs/archive/`.
 
 ---
 
@@ -478,7 +482,9 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
   распознаются только в `in:` и `ref:` (в обычном тексте — просто текст).
 - **Ошибки** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC | E_MODE | E_U | E_CTX`; `E_CLOSED` в `thread`; предупреждения `W_INLINE` / `W_REF` не валят `check`.
 
-Канон: [`SPEC.md`](SPEC.md). ТЗ движка: [`docs/TZ-engine.md`](docs/TZ-engine.md).
+Канон: [`docs/SPEC.md`](docs/SPEC.md) (MW v1.2.1, единый стандарт). Прошлая линия
+v1.0–v1.7 (под неё написан нынешний движок): [`docs/SPEC-v1.7-old.md`](docs/SPEC-v1.7-old.md).
+ТЗ движка: [`docs/TZ-engine.md`](docs/TZ-engine.md).
 
 ### Движок на Python
 
@@ -511,7 +517,8 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 ### Что где лежит
 
 ```text
-SPEC.md                 канон протокола, v1.1
+docs/SPEC.md            канон протокола, v1.2.1 (единый стандарт, однострочный @H=1|f=..|t=..)
+docs/SPEC-v1.7-old.md   прошлая линия v1.0–v1.7 (формат, который пока реализует движок)
 docs/TZ-engine.md       ТЗ движка (что обязан делать)
 docs/TZ-transpiler.md   ТЗ транспилятора h>m (алгоритм, промпт, CLI, тесты)
 microwire/              движок: types, parser, serializer, policy, refs, transpile, humanize, harness, cli
@@ -523,8 +530,10 @@ logo_readme.svg         баннер README
 
 ### Статус
 
-Черновик-канон v1.1. Формат читается за один присест; правки — через PR и раздел
-«Изменения» в `SPEC.md`.
+Канон — MW v1.2.1 (`docs/SPEC.md`): однострочные пакеты `@H=1|f=..|t=..|op=TASK|...|@tbl=имя(кол)//строки`,
+дельты `+`/`~`/`-`, коды `E_PARSE|E_SCHEMA|E_MISSING|E_BUDGET|E_STALE`. Движок на Python
+и 225 тестов пока на прошлом формате v1.7-old (`docs/SPEC-v1.7-old.md`; `check` пакета
+v1.2.1 даёт `W_FALLBACK`, exit 1) — до перевода движка на v1.2.1. Отменённые черновики — `docs/archive/`.
 
 ## License / Лицензия
 
