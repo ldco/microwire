@@ -726,6 +726,13 @@ class TestModelClient(unittest.TestCase):
         ):
             self.assertIn(needle, SYSTEM_PROMPT)
 
+    def test_system_prompt_requires_english_meaning_fields(self):
+        self.assertIn("ПО-АНГЛИЙСКИ", SYSTEM_PROMPT)
+        self.assertIn("goal — что человек хочет", SYSTEM_PROMPT)
+        self.assertIn("out — что вернуть", SYSTEM_PROMPT)
+        self.assertIn("must/no — на английском", SYSTEM_PROMPT)
+        self.assertIn("read и tone — уже латиница", SYSTEM_PROMPT)
+
     def test_meaning_from_model_success(self):
         inner = {
             "goal": "привет",
@@ -1022,6 +1029,87 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertNotIn("пиздец", result.text.lower())
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
         self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_english_model_goal_accepted_on_russian_text(self):
+        result = transpile(
+            "сделай отчёт по продажам за неделю",
+            meaning_fn=lambda t: {
+                "goal": "finish the landing page",
+                "out": "report",
+                "read": "neutral",
+                "tone": "",
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertIsNotNone(result.raw_meanings)
+        self.assertEqual(
+            result.packet.fields["goal"], "finish the landing page"
+        )
+        self.assertEqual(result.packet.fields["out"], "report")
+        self.assertEqual(result.packet.fields["read"], "neutral")
+        self.assertNotIn("tone", result.packet.fields)
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_cyrillic_garbage_model_goal_rejected(self):
+        result = transpile(
+            "сделай отчёт по продажам за неделю",
+            meaning_fn=lambda t: {
+                "goal": "контроль",
+                "out": "отчёт",
+                "must": ["быстро"],
+                "no": ["лениться"],
+                "read": "neutral",
+            },
+        )
+        self.assertFalse(result.used_model)
+        self.assertIsNone(result.raw_meanings)
+        self.assertEqual(
+            result.packet.fields["goal"], "сделай отчёт по продажам за неделю"
+        )
+        self.assertEqual(result.packet.fields["out"], "ack")
+        for key in ("must", "no", "quote"):
+            self.assertNotIn(key, result.packet.fields)
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_latin_punctuation_only_goal_rejected(self):
+        for goal in ("...", "!!!", "—"):
+            with self.subTest(goal=goal):
+                result = transpile(
+                    "сделай отчёт по продажам за неделю",
+                    meaning_fn=lambda t, g=goal: {
+                        "goal": g,
+                        "out": "report",
+                        "read": "neutral",
+                    },
+                )
+                self.assertFalse(result.used_model)
+                self.assertIsNone(result.raw_meanings)
+                self.assertEqual(
+                    result.packet.fields["goal"],
+                    "сделай отчёт по продажам за неделю",
+                )
+                self.assertEqual(result.packet.fields["out"], "ack")
+                self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_latin_goal_word_cap(self):
+        accepted = transpile(
+            "сделай отчёт",
+            meaning_fn=lambda t: {
+                "goal": "one two three four five six seven eight nine ten",
+                "out": "report",
+            },
+        )
+        self.assertTrue(accepted.used_model)
+        rejected = transpile(
+            "сделай отчёт",
+            meaning_fn=lambda t: {
+                "goal": "one two three four five six seven eight nine ten eleven",
+                "out": "report",
+            },
+        )
+        self.assertFalse(rejected.used_model)
+        self.assertEqual(rejected.packet.fields["goal"], "сделай отчёт")
+        self.assertEqual(rejected.packet.fields["out"], "ack")
 
     def test_good_model_goal_sharing_content_word_accepted(self):
         result = transpile(

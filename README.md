@@ -157,13 +157,16 @@ packet: it translates the meaning instead of copying the human text. Code — no
 the model — measures the human state: `!u[...]` scales (`ang`, `irr`, `sat`,
 `frz`, `urg`) and `sig:`; the raw quote is an optional debug field. A small
 local model (`qwen2.5:0.5b` via ollama) only supplies meaning — `goal`, `out`,
-`must`, `no`, `read`, `tone` — and never computes numbers.
+`must`, `no`, `read`, `tone` — and never computes numbers. `goal`, `out`,
+`must` and `no` are written in English (translated from the source text);
+`read` and `tone` are already Latin tokens.
 
 `read:` and `tone:` are always resolved: a valid model value is preserved;
 otherwise they are derived deterministically from the scales (`angry`/`hurry`/
 `praise`/`neutral`, plus the matching tone directive). If the model is
-unavailable, returns broken JSON or an empty goal, the transpiler falls back to
-deterministic code: the first phrase of the text becomes `goal`, `out: ack`,
+unavailable, returns broken JSON or a rejected goal, the transpiler falls back
+to deterministic code: translation is impossible without a model, so the first
+phrase of the source text becomes `goal` (in the source language), `out: ack`,
 and `read`/`tone` come from the scales. `--no-model` forces that offline path;
 `--with-quote` adds the masked debug `quote:`; every packet is re-parsed and
 validated before it is printed.
@@ -384,13 +387,16 @@ out: ack 1line
 человека `!u[...]` (`ang`, `irr`, `sat`, `frz`, `urg`) и `sig:` считает код, а
 не модель; сырая цитата — отладочное поле. Лёгкая локальная модель
 (`qwen2.5:0.5b` через ollama) даёт только смысл — `goal`, `out`, `must`, `no`,
-`read`, `tone` — и никогда не считает числа.
+`read`, `tone` — и никогда не считает числа. `goal`, `out`, `must` и `no`
+пишутся по-английски (перевод исходного текста); `read` и `tone` — уже
+латинские токены.
 
 `read:` и `tone:` разрешаются всегда: валидное значение модели сохраняется,
 иначе они выводятся детерминированно из шкал (`angry`/`hurry`/`praise`/
 `neutral` и соответствующий тон). Если модель недоступна, вернула битый JSON
-или пустой `goal`, транспилятор переходит на детерминированный fallback:
-`goal` — первая фраза текста, `out: ack`, `read`/`tone` из шкал. Флаг
+или отклонённый `goal`, транспилятор переходит на детерминированный fallback:
+без модели перевод невозможен, поэтому `goal` — первая фраза текста на языке
+источника, `out: ack`, `read`/`tone` из шкал. Флаг
 `--no-model` включает этот офлайн-путь принудительно, `--with-quote` добавляет
 замаскированное отладочное `quote:`; перед выводом каждый пакет заново
 прогоняется через `parse()`.
