@@ -29,8 +29,18 @@ from microwire.transpile import SYSTEM_PROMPT
 ROOT = Path(__file__).resolve().parent.parent
 
 PROF_CHECK_RE = re.compile(
-    r"(?<!\w)(?:бля(?!\w)|бля[дт]\w*|ху[йеёи]\w*|пизд\w*|[её]б\w*"
-    r"|сук[аиеоу]\w*|fuck\w*|shit\w*|bitch\w*)",
+    r"(?<!\w)(?:"
+    r"бля(?!\w)|бля[дт]\w*"
+    r"|(?:за|на|по|про|пере|вы|до|при|у|от|об|под|раз|рас|из|ис)[ъь]?бля[дт]\w*"
+    r"|ху[йяеёи]\w*"
+    r"|(?:на|за|вы|до|по|под|при|пере|про|раз|рас|от|у|в|с|ни|не|о|об)ху[йяеёи]\w*"
+    r"|пизд\w*"
+    r"|(?:за|на|по|под|при|пере|про|вы|до|раз|рас|от|у|с|из|ис|об|вз|в|вс)[ъь]?пизд\w*"
+    r"|[её]б\w*"
+    r"|(?:за|на|по|про|пере|вы|до|при|у|от|об|под|раз|рас|из|ис|вз)[ъь]?[её]б\w*"
+    r"|(?:с|в)[ъь][её]б\w*"
+    r"|сук[аиеоу]\w*|fuck\w*|shit\w*|bitch\w*"
+    r")",
     re.IGNORECASE,
 )
 
@@ -244,12 +254,46 @@ class TestQuoteMasking(unittest.TestCase):
         self.assertEqual(a.quote, "П***, Ё***, С***")
 
     def test_ordinary_words_are_not_profanity(self):
-        for word in ("бляха", "сукно", "суккуб", "себя", "небо"):
+        for word in (
+            "бляха",
+            "сукно",
+            "суккуб",
+            "себя",
+            "небо",
+            "веб",
+            "потреблять",
+            "употреблять",
+            "похудел",
+            "захудалый",
+            "прохудиться",
+            "выхухоль",
+            "пахучий",
+            "обед",
+            "наехать",
+            "разъезд",
+            "избегать",
+        ):
             with self.subTest(word=word):
                 a = analyze(word)
                 self.assertFalse(a.prof)
                 self.assertNotIn("prof", a.signals)
                 self.assertEqual(a.quote, word)
+
+    def test_prefix_attached_profanity_masked(self):
+        cases = (
+            ("заебал, сделай отчёт", "з***, сделай отчёт"),
+            ("охуенно, сделай отчёт", "о***, сделай отчёт"),
+            ("нахуй не надо, сделай отчёт", "н*** не надо, сделай отчёт"),
+            ("похуй на всё", "п*** на всё"),
+            ("распиздяй, съебался", "р***, с***"),
+            ("Хуйню придумал", "Х*** придумал"),
+        )
+        for text, expected_quote in cases:
+            with self.subTest(text=text):
+                a = analyze(text)
+                self.assertTrue(a.prof)
+                self.assertEqual(a.quote, expected_quote)
+                self.assertIsNone(PROF_CHECK_RE.search(a.quote))
 
 
 class TestTranspileWithMeaningFn(unittest.TestCase):
@@ -946,6 +990,26 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
         self.assertLessEqual(len(goal), 120)
         self.assertEqual(goal, " ".join(["слово"] * 20))
         self.assertEqual(goal, goal.strip())
+
+    def test_fallback_prefix_attached_profanity_masked_in_goal_and_quote(self):
+        cases = (
+            ("заебал, сделай отчёт", "з***, сделай отчёт", "заеб"),
+            ("охуенно, сделай отчёт", "о***, сделай отчёт", "охуе"),
+            ("нахуй не надо, сделай отчёт", "н*** не надо, сделай отчёт", "нахуй"),
+        )
+        for text, expected, raw_stem in cases:
+            with self.subTest(text=text):
+                result = transpile(text, use_model=False)
+                fields = result.packet.fields
+                for field_name in ("goal", "quote"):
+                    value = fields[field_name]
+                    self.assertEqual(value, expected)
+                    self.assertIn("***", value)
+                    self.assertIsNone(PROF_CHECK_RE.search(value))
+                    self.assertNotIn(raw_stem, value.lower())
+                self.assertIsNone(PROF_CHECK_RE.search(result.text))
+                parsed = parse(result.text)
+                self.assertTrue(parsed.ok, parsed.errors)
 
 
 class TestOllamaLive(unittest.TestCase):

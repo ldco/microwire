@@ -62,13 +62,21 @@ _FIELD_ORDER = ("sig", "quote", "goal", "out", "must", "no", "read", "tone")
 # PROF patterns are stems matched from a left word boundary only: each stem
 # consumes the rest of the word with \w* so inflections (пиздец, блядь, хуйня,
 # ебаный, сукин) are caught and fully masked. Right boundary is kept only for
-# the standalone "бля" so ordinary "бляха" is not flagged.
+# the standalone "бля" so ordinary "бляха" is not flagged. Prefix-attached
+# Russian forms (заебал, охуенно, нахуй, похуй, распиздяй, съебался) are
+# matched by explicit prefix + root patterns so ordinary words (себя, небо,
+# похудел, выхухоль, потреблять, веб) stay unmasked.
 _PROF_PATTERNS = (
     r"бля(?!\w)",
     r"бля[дт]\w*",
-    r"ху[йеёи]\w*",
+    r"(?:за|на|по|про|пере|вы|до|при|у|от|об|под|раз|рас|из|ис)[ъь]?бля[дт]\w*",
+    r"ху[йяеёи]\w*",
+    r"(?:на|за|вы|до|по|под|при|пере|про|раз|рас|от|у|в|с|ни|не|о|об)ху[йяеёи]\w*",
     r"пизд\w*",
+    r"(?:за|на|по|под|при|пере|про|вы|до|раз|рас|от|у|с|из|ис|об|вз|в|вс)[ъь]?пизд\w*",
     r"[её]б\w*",
+    r"(?:за|на|по|про|пере|вы|до|при|у|от|об|под|раз|рас|из|ис|вз)[ъь]?[её]б\w*",
+    r"(?:с|в)[ъь][её]б\w*",
     r"сук[аиеоу]\w*",
     r"fuck\w*",
     r"shit\w*",
