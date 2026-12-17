@@ -1,7 +1,8 @@
-"""Microwire (A2A-Slim) — compact text wire protocol engine.
+"""Microwire — compact text wire protocol engine.
 
 Public API:
-    parse, serialize, AgentProfile, Refs, choose_mode, apply_policy.
+    parse, serialize, AgentProfile, Refs, choose_mode, apply_policy,
+    analyze, meaning_from_model, transpile.
 """
 
 from __future__ import annotations
@@ -30,16 +31,26 @@ from .refs import (
     Refs,
     ResolvedRef,
 )
+from .transpile import (
+    Analysis,
+    Meaning,
+    TranspileResult,
+    analyze,
+    meaning_from_model,
+    transpile,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
     "AgentProfile",
+    "Analysis",
     "ArtifactStore",
     "InMemoryMemoryStore",
     "InMemoryStore",
     "KNOWN_KEYS",
     "MODES",
+    "Meaning",
     "MemoryStore",
     "OPERATORS",
     "PRIORITIES",
@@ -47,12 +58,16 @@ __all__ = [
     "RefError",
     "Refs",
     "ResolvedRef",
+    "TranspileResult",
     "WireHeader",
     "WirePacket",
     "WireTable",
+    "analyze",
     "apply_policy",
     "choose_mode",
     "format_issue",
+    "meaning_from_model",
     "parse",
     "serialize",
+    "transpile",
 ]

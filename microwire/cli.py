@@ -4,6 +4,7 @@ Commands::
 
     python3 -m microwire check <file>... [--root DIR] [--max-bytes N] [--json]
     python3 -m microwire fmt <file>
+    python3 -m microwire transpile --from u --to hermes --id t88 [options] <file|->
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .parser import parse
 from .refs import Refs
 from .serializer import serialize
+from .transpile import transpile
 from .types import format_issue
 
 _ISSUE_RE = re.compile(r"^([A-Z][A-Z0-9_]*): (.*?)(?: \[line (\d+)\])?$", re.DOTALL)
@@ -135,10 +137,48 @@ def _cmd_fmt(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_transpile(args: argparse.Namespace) -> int:
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            text = _read_text(args.file)
+        except OSError as exc:
+            print(
+                "microwire transpile: cannot read file: {0}".format(exc),
+                file=sys.stderr,
+            )
+            return 2
+
+    try:
+        result = transpile(
+            text,
+            sender=args.from_,
+            receiver=args.to,
+            task_id=args.task_id,
+            op=args.op,
+            priority=args.prio,
+            mode=args.mode,
+            model=args.model,
+            host=args.host,
+            timeout=args.timeout,
+            use_model=not args.no_model,
+        )
+    except (ValueError, RuntimeError) as exc:
+        print("microwire transpile: {0}".format(exc), file=sys.stderr)
+        return 2
+
+    output = result.text
+    if not output.endswith("\n"):
+        output += "\n"
+    sys.stdout.write(output)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m microwire",
-        description="Microwire (A2A-Slim) protocol engine",
+        description="Microwire protocol engine",
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -159,6 +199,38 @@ def build_parser() -> argparse.ArgumentParser:
     fmt = subparsers.add_parser("fmt", help="normalize a packet via the serializer")
     fmt.add_argument("file", help="packet file to normalize")
     fmt.set_defaults(func=_cmd_fmt)
+
+    transpile_cmd = subparsers.add_parser(
+        "transpile", help="transpile human text into a h>m Microwire packet"
+    )
+    transpile_cmd.add_argument("--from", dest="from_", required=True, help="sender id")
+    transpile_cmd.add_argument("--to", required=True, help="receiver id")
+    transpile_cmd.add_argument("--id", dest="task_id", required=True, help="task id")
+    transpile_cmd.add_argument("--op", default="TASK", help="operator (default: TASK)")
+    transpile_cmd.add_argument(
+        "--prio", type=int, default=2, help="priority 1..3 (default: 2)"
+    )
+    transpile_cmd.add_argument("--mode", default="std", help="mode min|std|safe (default: std)")
+    transpile_cmd.add_argument(
+        "--model", default="qwen2.5:0.5b", help="ollama model (default: qwen2.5:0.5b)"
+    )
+    transpile_cmd.add_argument(
+        "--host",
+        default="http://127.0.0.1:11434",
+        help="ollama host (default: http://127.0.0.1:11434)",
+    )
+    transpile_cmd.add_argument(
+        "--timeout", type=float, default=10.0, help="model timeout in seconds (default: 10)"
+    )
+    transpile_cmd.add_argument(
+        "--no-model",
+        action="store_true",
+        help="code-only transpiling (fallback meaning, no network)",
+    )
+    transpile_cmd.add_argument(
+        "file", help="text file to transpile, or - to read stdin"
+    )
+    transpile_cmd.set_defaults(func=_cmd_transpile)
 
     return parser
 

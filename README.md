@@ -146,6 +146,24 @@ action and tone. A light transpiler supplies the meaning and the hypothesis
 `read:`; code supplies the scales. Numbers without a quote are not enough:
 «о, молодец» (`sat:92`) and «о, молодец, конечно» (`sat:92`) are opposites.
 
+### Transpiler
+
+`python3 -m microwire transpile` turns a human message into a validated `h>m`
+packet. Code — not the model — measures the human state: `!u[...]` scales
+(`ang`, `irr`, `sat`, `frz`, `urg`), `sig:`, and `quote:` with profanity
+masked. A small local model (`qwen2.5:0.5b` via ollama) only supplies meaning —
+`goal`, `out`, `must`, `no`, `read`, `tone` — and never computes numbers.
+
+If the model is unavailable, returns broken JSON or an empty goal, the
+transpiler falls back to deterministic code: the first phrase of the text
+becomes `goal`, `out: ack`, and the rest is omitted. `--no-model` forces that
+offline path; every packet is re-parsed and validated before it is printed.
+
+```bash
+echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpile \
+    --from u --to hermes --id t88 --no-model -
+```
+
 ### Wire format in short
 
 - **Header** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode> [dir]` (`<>` for
@@ -166,7 +184,8 @@ action and tone. A light transpiler supplies the meaning and the hypothesis
 ### Python engine
 
 The `microwire/` package has no dependencies beyond Python 3.9+ stdlib: parser
-with fallback, serializer, mode policy, reference resolver and a CLI validator.
+with fallback, serializer, mode policy, reference resolver, h>m transpiler
+and a CLI.
 
 ```bash
 git clone https://github.com/ldco/microwire.git
@@ -174,7 +193,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # validate packets, exit 0 = ok
 python3 -m microwire fmt examples/TASK.mw           # normalize via the serializer
-python3 -m unittest discover -s tests -v            # 68 tests
+python3 -m unittest discover -s tests -v            # 120 tests
 ```
 
 Library use:
@@ -195,9 +214,10 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 ```text
 SPEC.md                 protocol canon, v1.1
 docs/TZ-engine.md       engine brief (what the implementation must do)
-microwire/              Python engine: types, parser, serializer, policy, refs, cli
+docs/TZ-transpiler.md   transpiler brief (h>m algorithm, prompt, CLI, tests)
+microwire/              Python engine: types, parser, serializer, policy, refs, transpile, cli
 examples/*.mw           one valid packet per operator; TASK_H2M.mw — h>m packet
-tests/                  unittest suite (round-trip, dirty output, refs, policy, cli, direction modes)
+tests/                  unittest suite (round-trip, dirty output, refs, policy, cli, direction modes, transpiler)
 logo_readme.svg         README banner
 ```
 
@@ -344,6 +364,24 @@ out: ack 1line
 Цифры без цитаты недостаточны: «о, молодец» (`sat:92`) и «о, молодец, конечно»
 (`sat:92`) — противоположны.
 
+### Транспилятор
+
+`python3 -m microwire transpile` превращает сообщение человека в проверенный
+пакет `h>m`. Шкалы состояния человека `!u[...]` (`ang`, `irr`, `sat`, `frz`,
+`urg`), `sig:` и `quote:` с замаскированным матом считает код, а не модель.
+Лёгкая локальная модель (`qwen2.5:0.5b` через ollama) даёт только смысл —
+`goal`, `out`, `must`, `no`, `read`, `tone` — и никогда не считает числа.
+
+Если модель недоступна, вернула битый JSON или пустой `goal`, транспилятор
+переходит на детерминированный fallback: `goal` — первая фраза текста,
+`out: ack`, остальное опускается. Флаг `--no-model` включает этот офлайн-путь
+принудительно; перед выводом каждый пакет заново прогоняется через `parse()`.
+
+```bash
+echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpile \
+    --from u --to hermes --id t88 --no-model -
+```
+
 ### Формат коротко
 
 - **Заголовок** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode> [dir]` (`<>` — пир-ту-пир).
@@ -365,7 +403,8 @@ out: ack 1line
 ### Движок на Python
 
 Пакет `microwire/` без зависимостей, только стандартная библиотека Python 3.9+:
-парсер с fallback, сериализатор, политика режимов, резолвер ссылок и CLI-валидатор.
+парсер с fallback, сериализатор, политика режимов, резолвер ссылок, транспилятор h>m
+и CLI.
 
 ```bash
 git clone https://github.com/ldco/microwire.git
@@ -373,7 +412,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # проверка пакетов, exit 0 = ок
 python3 -m microwire fmt examples/TASK.mw           # нормализация сериализатором
-python3 -m unittest discover -s tests -v            # 68 тестов
+python3 -m unittest discover -s tests -v            # 120 тестов
 ```
 
 Как библиотека:
@@ -394,9 +433,10 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 ```text
 SPEC.md                 канон протокола, v1.1
 docs/TZ-engine.md       ТЗ движка (что обязан делать)
-microwire/              движок: types, parser, serializer, policy, refs, cli
+docs/TZ-transpiler.md   ТЗ транспилятора h>m (алгоритм, промпт, CLI, тесты)
+microwire/              движок: types, parser, serializer, policy, refs, transpile, cli
 examples/*.mw           по валидному пакету на оператор; TASK_H2M.mw — пакет h>m
-tests/                  тесты unittest (round-trip, мусорный вывод, ссылки, политика, cli, направления)
+tests/                  тесты unittest (round-trip, мусорный вывод, ссылки, политика, cli, направления, транспилятор)
 logo_readme.svg         баннер README
 ```
 

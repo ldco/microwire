@@ -1,0 +1,642 @@
+"""Human -> machine (h>m) transpiler for Microwire (SPEC.md §10, TZ-transpiler).
+
+Two halves with a hard boundary:
+
+* deterministic code (stdlib only) computes the human-state scales
+  ``!u[...]``, text signatures ``sig:``, the masked ``quote:`` and assembles
+  the packet;
+* a light local model (ollama, ``qwen2.5:0.5b`` by default) only supplies
+  meaning: ``goal``, ``out``, ``must``, ``no``, ``read``, ``tone``. Numbers
+  never come from the model.
+
+The packet is re-parsed with :func:`microwire.parser.parse` before it is
+returned; an invalid packet never leaves this module.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
+
+from .parser import parse
+from .serializer import serialize
+from .types import OPERATORS, WireHeader, WirePacket
+
+# Input normalization and field limits (TZ-transpiler §4-§5).
+TEXT_LIMIT = 2000
+QUOTE_LIMIT = 240
+GOAL_LIMIT = 120
+OUT_LIMIT = 120
+READ_LIMIT = 100
+TONE_LIMIT = 60
+
+# Closed vocabulary for ``read:`` (SPEC §10.2).
+READ_VOCAB = ("neutral", "praise", "sarcasm", "angry", "hurry", "unclear")
+
+SYSTEM_PROMPT = (
+    "Ты транспилятор сообщений в Microwire. Верни ТОЛЬКО один JSON-объект, "
+    "без текста вокруг и без переносов строк. "
+    'Схема: {"goal": "...", "out": "...", "must": [], "no": [], '
+    '"read": "neutral", "tone": ""}. '
+    "goal — что человек хочет, одна фраза до 120 символов; "
+    "out — что вернуть, одна фраза до 120 символов; "
+    "must — массив до 3 обязательных ограничений; "
+    "no — массив до 3 запретов; "
+    "read — одно слово из neutral|praise|sarcasm|angry|hurry|unclear; "
+    "tone — директивы тона через запятую из [a-z_] (например no_fluff,action_first). "
+    "Числа не считать. Не придумывай данные. Пояснений не добавлять."
+)
+
+# Body field order emitted by the transpiler (SPEC §10.3, TZ-transpiler §6).
+_FIELD_ORDER = ("sig", "quote", "goal", "out", "must", "no", "read", "tone")
+
+# ---------------------------------------------------------------------------
+# Dictionaries and regexes (TZ-transpiler §4)
+# ---------------------------------------------------------------------------
+
+# PROF patterns are stems matched from a left word boundary only: each stem
+# consumes the rest of the word with \w* so inflections (пиздец, блядь, хуйня,
+# ебаный, сукин) are caught and fully masked. Right boundary is kept only for
+# the standalone "бля" so ordinary "бляха" is not flagged.
+_PROF_PATTERNS = (
+    r"бля(?!\w)",
+    r"бля[дт]\w*",
+    r"ху[йеёи]\w*",
+    r"пизд\w*",
+    r"[её]б\w*",
+    r"сук[аиеоу]\w*",
+    r"fuck\w*",
+    r"shit\w*",
+    r"bitch\w*",
+)
+
+_WARM_PATTERNS = (
+    r"молодц\w*",
+    r"спас+ибо",
+    r"отличн\w*",
+    r"супер",
+    r"крут\w*",
+    r"класс",
+    r"здоров\w*",
+    r"благодар\w*",
+    r"умниц\w*",
+    r"то что надо",
+)
+
+# Emoji are matched by plain occurrence, not by word boundary.
+_WARM_EMOJI = ("👍", "🙏", "❤")
+
+_URGENT_PATTERNS = (
+    r"срочн\w*",
+    r"немедл\w*",
+    r"быстр\w*",
+    r"сейчас",
+    r"бегом",
+    r"скорее",
+    r"asap",
+    r"горит",
+)
+
+
+def _word_boundary_alt(patterns: tuple) -> "re.Pattern[str]":
+    return re.compile(
+        r"(?<!\w)(?:" + "|".join(patterns) + r")(?!\w)", re.IGNORECASE
+    )
+
+
+def _left_boundary_alt(patterns: tuple) -> "re.Pattern[str]":
+    return re.compile(
+        r"(?<!\w)(?:" + "|".join(patterns) + r")", re.IGNORECASE
+    )
+
+
+# Stems consume the whole word via \w*, so PROF is anchored only on the left.
+_PROF_RE = _left_boundary_alt(_PROF_PATTERNS)
+_WARM_RE = _word_boundary_alt(_WARM_PATTERNS)
+_URGENT_RE = _word_boundary_alt(_URGENT_PATTERNS)
+
+# Unicode letter token (no digits, no underscore).
+_WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+# Two identical letters in a row.
+_DOUBLE_RE = re.compile(r"([^\W\d_])\1", re.UNICODE)
+_CYR_RE = re.compile(r"[А-Яа-яЁё]")
+_LAT_RE = re.compile(r"[A-Za-z]")
+# Punctuation without a trailing space (next is not whitespace/end/digit).
+_PUNCT_RE = re.compile(r"[,.;:](?=[^\s\d])")
+_BURST_RE = re.compile(r"!{2,}|\?{2,}")
+_BURST3_RE = re.compile(r"!{3,}|\?{3,}")
+_FIRST_PHRASE_STOP_RE = re.compile(r"[.!?\n]")
+
+
+# ---------------------------------------------------------------------------
+# Public data types (TZ-transpiler §3)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Analysis:
+    """Deterministic code-side measurement of a human message."""
+
+    scales: Dict[str, int]
+    signals: List[str]
+    quote: str
+    prof: bool
+
+
+@dataclass
+class Meaning:
+    """Meaning supplied by the model (or by the code fallback)."""
+
+    goal: str = ""
+    out: str = ""
+    must: List[str] = field(default_factory=list)
+    no: List[str] = field(default_factory=list)
+    read: str = ""
+    tone: str = ""
+
+
+@dataclass
+class TranspileResult:
+    """Ready packet text plus its parse result and analysis."""
+
+    text: str
+    packet: WirePacket
+    analysis: Analysis
+    used_model: bool
+    raw_meanings: Optional[dict] = None
+
+
+# ---------------------------------------------------------------------------
+# Normalization / truncation helpers
+# ---------------------------------------------------------------------------
+
+
+def _normalize_text(text: Any) -> str:
+    """Coerce to text and cut at the last space before the 2000-char limit."""
+
+    if not isinstance(text, str):
+        text = "" if text is None else str(text)
+    if len(text) <= TEXT_LIMIT:
+        return text
+    cut = text.rfind(" ", 0, TEXT_LIMIT)
+    if cut > 0:
+        return text[:cut]
+    return text[:TEXT_LIMIT]
+
+
+def _truncate_at_space(text: str, limit: int) -> str:
+    """Cut ``text`` to at most ``limit`` chars, preferring a word boundary."""
+
+    if len(text) <= limit:
+        return text
+    cut = text.rfind(" ", 0, limit + 1)
+    if cut <= 0:
+        return text[:limit]
+    return text[:cut].rstrip()
+
+
+def _collapse(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.split())
+
+
+# ---------------------------------------------------------------------------
+# Analysis (SPEC §10.1, TZ-transpiler §4)
+# ---------------------------------------------------------------------------
+
+
+def _has_caps_word(text: str) -> bool:
+    """True when the text contains a shouted all-caps word (>=4 letters).
+
+    SPEC §10.1 / TZ-transpiler §4: ``caps`` fires when
+    ``(caps_ratio >= 0.5 and letters >= 4)`` OR there is a fully uppercase
+    word of >= 4 letters. This helper implements the second clause, which
+    gives the control phrase «СРОЧНО!!! всё сломалось» its ``caps`` signal
+    (``caps_ratio = 6/18 = 0.333``, but «СРОЧНО» is a shouted word).
+    """
+
+    for word in _WORD_RE.findall(text):
+        if len(word) >= 4 and word.isupper():
+            return True
+    return False
+
+
+def _count_typo_events(text: str) -> int:
+    """Count rush signals: doubled letters, mixed script, glued punct, !!!."""
+
+    events = 0
+    for word in _WORD_RE.findall(text):
+        doubled = bool(_DOUBLE_RE.search(word))
+        mixed = bool(_CYR_RE.search(word) and _LAT_RE.search(word))
+        if doubled or mixed:
+            # A word counts at most once (TZ §4).
+            events += 1
+    events += len(_PUNCT_RE.findall(text))
+    events += len(_BURST3_RE.findall(text))
+    return events
+
+
+def _scale_value(value: float) -> int:
+    return max(0, min(100, int(math.floor(value + 0.5))))
+
+
+def _build_quote(text: str) -> str:
+    line = ""
+    for candidate in text.split("\n"):
+        if candidate.strip():
+            line = candidate
+            break
+    line = " ".join(line.split())
+    # Mask profanity before truncation so a cut never leaks a profane stem.
+    masked = _PROF_RE.sub(lambda match: match.group(0)[0] + "***", line)
+    return _truncate_at_space(masked, QUOTE_LIMIT)
+
+
+def analyze(text: str) -> Analysis:
+    """Compute deterministic scales, signatures and masked quote."""
+
+    normalized = _normalize_text(text)
+
+    letters = sum(1 for ch in normalized if ch.isalpha())
+    upper = sum(1 for ch in normalized if ch.isalpha() and ch.isupper())
+    caps_ratio = (upper / letters) if letters else 0.0
+    excl = normalized.count("!")
+    ques = normalized.count("?")
+    burst = len(_BURST_RE.findall(normalized))
+
+    prof = bool(_PROF_RE.search(normalized))
+    warm_hits = len(_WARM_RE.findall(normalized)) + sum(
+        normalized.count(emoji) for emoji in _WARM_EMOJI
+    )
+    urgent_hits = len(_URGENT_RE.findall(normalized))
+    typo_events = _count_typo_events(normalized)
+
+    ang = (
+        60 * (1 if prof else 0)
+        + 25 * min(1.0, excl / 3)
+        + 15 * min(1.0, caps_ratio / 0.5)
+    )
+    irr = (
+        35 * min(1.0, ques / 2)
+        + 25 * min(1.0, caps_ratio / 0.4)
+        + 20 * min(1.0, excl / 2)
+    )
+    sat = 0 if prof else 35 * warm_hits
+    frz = 15 * typo_events + 10 * burst
+    urg = (
+        35 * min(1.0, urgent_hits)
+        + 25 * min(1.0, excl / 2)
+        + 20 * min(1.0, caps_ratio / 0.5)
+        + 15 * min(1.0, burst)
+    )
+
+    scales = {
+        "ang": _scale_value(ang),
+        "irr": _scale_value(irr),
+        "sat": _scale_value(sat),
+        "frz": _scale_value(frz),
+        "urg": _scale_value(urg),
+    }
+
+    signals: List[str] = []
+    if (caps_ratio >= 0.5 and letters >= 4) or _has_caps_word(normalized):
+        signals.append("caps")
+    if prof:
+        signals.append("prof")
+    if typo_events >= 1:
+        signals.append("typo")
+    if burst >= 1:
+        signals.append("burst")
+    if warm_hits >= 1:
+        signals.append("warm")
+
+    return Analysis(
+        scales=scales,
+        signals=signals,
+        quote=_build_quote(normalized),
+        prof=prof,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Meaning post-processing / fallback (SPEC §10.2, TZ-transpiler §5)
+# ---------------------------------------------------------------------------
+
+
+def _clean_list(value: Any, limit: int = 3) -> List[str]:
+    if isinstance(value, str):
+        items: List[Any] = [value]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        return []
+    cleaned: List[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        text = " ".join(item.split())
+        if text:
+            cleaned.append(text)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def _clean_read(value: Any) -> str:
+    raw = _collapse(value).lower()
+    if not raw:
+        return ""
+    raw = raw[:READ_LIMIT]
+    return raw if raw in READ_VOCAB else "unclear"
+
+
+def _clean_tone(value: Any) -> str:
+    raw = _collapse(value).lower()
+    cleaned = re.sub(r"[^a-z_,]", "", raw)
+    cleaned = re.sub(r",{2,}", ",", cleaned).strip(",")
+    cleaned = cleaned[:TONE_LIMIT].strip(",")
+    return cleaned
+
+
+def _clean_meaning(raw: Any) -> Optional[Dict[str, Any]]:
+    """Validate and post-process a model meaning dict; None means fallback."""
+
+    if not isinstance(raw, dict):
+        return None
+    goal = _truncate_at_space(_collapse(raw.get("goal")), GOAL_LIMIT)
+    if not goal:
+        return None
+    out = _truncate_at_space(_collapse(raw.get("out")), OUT_LIMIT) or "ack"
+    return {
+        "goal": goal,
+        "out": out,
+        "must": _clean_list(raw.get("must"), 3),
+        "no": _clean_list(raw.get("no"), 3),
+        "read": _clean_read(raw.get("read")),
+        "tone": _clean_tone(raw.get("tone")),
+    }
+
+
+def _meaning_from_cleaned(cleaned: Dict[str, Any]) -> Meaning:
+    return Meaning(
+        goal=cleaned["goal"],
+        out=cleaned["out"],
+        must=list(cleaned["must"]),
+        no=list(cleaned["no"]),
+        read=cleaned["read"],
+        tone=cleaned["tone"],
+    )
+
+
+def _first_phrase(text: Any) -> str:
+    """Fallback goal: text up to the first .!?\\n, collapsed, <=120 by space."""
+
+    normalized = _normalize_text(text)
+    match = _FIRST_PHRASE_STOP_RE.search(normalized)
+    phrase = normalized[: match.start()] if match else normalized
+    phrase = " ".join(phrase.split())
+    if not phrase:
+        phrase = " ".join(normalized.split())
+    return _truncate_at_space(phrase, GOAL_LIMIT)
+
+
+def _fallback_meaning(text: Any) -> Meaning:
+    return Meaning(goal=_first_phrase(text), out="ack")
+
+
+# ---------------------------------------------------------------------------
+# Ollama client (SPEC §10.2, TZ-transpiler §5)
+# ---------------------------------------------------------------------------
+
+
+def _extract_content(payload: Any) -> Any:
+    """Read message content from an ollama/OpenAI-style response payload."""
+
+    if not isinstance(payload, dict):
+        return None
+    choices = payload.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0]
+        if isinstance(first, dict):
+            message = first.get("message")
+            if isinstance(message, dict) and message.get("content") is not None:
+                return message.get("content")
+    # Native ollama /api/chat shape: {"message": {"content": ...}}.
+    message = payload.get("message")
+    if isinstance(message, dict):
+        return message.get("content")
+    return None
+
+
+def _ollama_chat(
+    normalized_text: str, *, host: str, model: str, timeout: float
+) -> Optional[dict]:
+    url = "{0}/api/chat".format(str(host).rstrip("/"))
+    body = {
+        "model": model,
+        "stream": False,
+        "format": "json",
+        "options": {"temperature": 0, "num_predict": 200, "num_ctx": 2048},
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": normalized_text},
+        ],
+    }
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = getattr(response, "status", 200)
+            raw_bytes = response.read()
+        if status != 200:
+            return None
+        payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+        content = _extract_content(payload)
+        if isinstance(content, dict):
+            return content
+        if not isinstance(content, str):
+            return None
+        parsed = json.loads(content)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        # Any network/timeout/JSON failure is the documented fallback.
+        return None
+
+
+def _meaning_dict_from_model(
+    text: Any, *, host: str, model: str, timeout: float
+) -> Optional[Dict[str, Any]]:
+    normalized = _normalize_text(text)
+    raw = _ollama_chat(normalized, host=host, model=model, timeout=timeout)
+    return _clean_meaning(raw)
+
+
+def meaning_from_model(
+    text: str,
+    *,
+    host: str = "http://127.0.0.1:11434",
+    model: str = "qwen2.5:0.5b",
+    timeout: float = 10.0,
+) -> Meaning:
+    """Ask the local model for meaning; fall back to code on any error."""
+
+    cleaned = _meaning_dict_from_model(
+        text, host=host, model=model, timeout=timeout
+    )
+    if cleaned is None:
+        return _fallback_meaning(text)
+    return _meaning_from_cleaned(cleaned)
+
+
+# ---------------------------------------------------------------------------
+# Packet assembly (SPEC §10.3, TZ-transpiler §6)
+# ---------------------------------------------------------------------------
+
+
+def _order_transpile_text(serialized: str) -> str:
+    """Put body lines in SPEC §10.3 order (serializer uses SPEC §5 order)."""
+
+    lines = serialized.rstrip("\n").split("\n")
+    if not lines:
+        return serialized
+    header = lines[0]
+    human_lines: List[str] = []
+    buckets: Dict[str, List[str]] = {}
+    others: List[str] = []
+    for line in lines[1:]:
+        if line.startswith("!u["):
+            human_lines.append(line)
+            continue
+        key = line.split(":", 1)[0] if ":" in line else ""
+        if key in _FIELD_ORDER:
+            buckets.setdefault(key, []).append(line)
+        else:
+            others.append(line)
+    ordered: List[str] = [header] + human_lines
+    for key in _FIELD_ORDER:
+        ordered.extend(buckets.get(key, []))
+    ordered.extend(others)
+    return "\n".join(ordered) + "\n"
+
+
+def _normalize_meaning_input(raw: Any) -> Optional[Dict[str, Any]]:
+    """Accept a dict (or a JSON object string) from an injected meaning_fn."""
+
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if isinstance(parsed, dict):
+            return parsed
+        return None
+    if isinstance(raw, dict):
+        return raw
+    return None
+
+
+def transpile(
+    text: str,
+    *,
+    sender: str = "u",
+    receiver: str = "hermes",
+    task_id: str = "t1",
+    op: str = "TASK",
+    priority: int = 2,
+    mode: str = "std",
+    model: str = "qwen2.5:0.5b",
+    host: str = "http://127.0.0.1:11434",
+    timeout: float = 10.0,
+    use_model: bool = True,
+    meaning_fn: Optional[Callable[[str], Any]] = None,
+) -> TranspileResult:
+    """Turn human text into a validated Microwire ``h>m`` packet."""
+
+    if op not in OPERATORS:
+        raise ValueError("unknown operator: {0}".format(op))
+
+    normalized = _normalize_text(text)
+    analysis = analyze(normalized)
+
+    used_model = False
+    raw_meanings: Optional[Dict[str, Any]] = None
+    cleaned: Optional[Dict[str, Any]] = None
+
+    if use_model:
+        raw_meaning: Any = None
+        if meaning_fn is not None:
+            try:
+                raw_meaning = meaning_fn(normalized)
+            except Exception:
+                raw_meaning = None
+            raw_dict = _normalize_meaning_input(raw_meaning)
+        else:
+            raw_dict = _meaning_dict_from_model(
+                normalized, host=host, model=model, timeout=timeout
+            )
+        if raw_dict is not None:
+            cleaned = _clean_meaning(raw_dict)
+
+    if cleaned is not None:
+        used_model = True
+        raw_meanings = {
+            "goal": cleaned["goal"],
+            "out": cleaned["out"],
+            "must": list(cleaned["must"]),
+            "no": list(cleaned["no"]),
+            "read": cleaned["read"],
+            "tone": cleaned["tone"],
+        }
+        meaning = _meaning_from_cleaned(cleaned)
+    else:
+        meaning = _fallback_meaning(normalized)
+
+    fields: Dict[str, str] = {}
+    if analysis.signals:
+        fields["sig"] = ",".join(analysis.signals)
+    fields["quote"] = analysis.quote
+    fields["goal"] = meaning.goal
+    fields["out"] = meaning.out
+    if meaning.must:
+        fields["must"] = "; ".join(meaning.must)
+    if meaning.no:
+        fields["no"] = "; ".join(meaning.no)
+    if meaning.read:
+        fields["read"] = meaning.read
+    if meaning.tone:
+        fields["tone"] = meaning.tone
+
+    header = WireHeader(
+        from_=sender,
+        to=receiver,
+        task_id=task_id,
+        op=op,
+        priority=priority,
+        mode=mode,
+        dir_mode="h>m",
+    )
+    packet = WirePacket(header=header, fields=fields, human=dict(analysis.scales))
+    # SPEC §10.3 header has no explicit v1 (absence means v1), so omit it.
+    result_text = _order_transpile_text(serialize(packet, include_version=False))
+    parsed = parse(result_text)
+    if not parsed.ok or parsed.packet is None:
+        raise RuntimeError(
+            "invalid transpiled packet: {0}".format("; ".join(parsed.errors))
+        )
+
+    return TranspileResult(
+        text=result_text,
+        packet=parsed.packet,
+        analysis=analysis,
+        used_model=used_model,
+        raw_meanings=raw_meanings,
+    )

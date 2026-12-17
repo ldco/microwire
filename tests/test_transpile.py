@@ -1,0 +1,846 @@
+"""Tests for the Microwire h>m transpiler (docs/TZ-transpiler.md §8)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from microwire import (
+    Analysis,
+    Meaning,
+    TranspileResult,
+    WirePacket,
+    analyze,
+    meaning_from_model,
+    parse,
+    transpile,
+)
+from microwire.transpile import SYSTEM_PROMPT
+
+ROOT = Path(__file__).resolve().parent.parent
+
+PROF_CHECK_RE = re.compile(
+    r"(?<!\w)(?:бля(?!\w)|бля[дт]\w*|ху[йеёи]\w*|пизд\w*|[её]б\w*"
+    r"|сук[аиеоу]\w*|fuck\w*|shit\w*|bitch\w*)",
+    re.IGNORECASE,
+)
+
+
+def run_cli(*args: str, input_text=None):
+    return subprocess.run(
+        [sys.executable, "-m", "microwire", *args],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        input=input_text,
+    )
+
+
+class FakeResponse:
+    def __init__(self, payload, status=200):
+        if isinstance(payload, bytes):
+            self._data = payload
+        else:
+            self._data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.status = status
+
+    def read(self):
+        return self._data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def chat_response(inner):
+    content = inner if isinstance(inner, str) else json.dumps(inner, ensure_ascii=False)
+    return FakeResponse({"choices": [{"message": {"content": content}}]})
+
+
+class TestAnalyzeControlPhrases(unittest.TestCase):
+    """TZ §4 control phrases with exact threshold assertions."""
+
+    def test_urgent_phrase(self):
+        a = analyze("СРОЧНО!!! всё сломалось")
+        self.assertIsInstance(a, Analysis)
+        self.assertEqual(list(a.scales.keys()), ["ang", "irr", "sat", "frz", "urg"])
+        self.assertGreaterEqual(a.scales["urg"], 60)
+        self.assertIn("caps", a.signals)
+        self.assertIn("burst", a.signals)
+        self.assertIs(a.prof, False)
+        self.assertEqual(a.scales["sat"], 0)
+        for value in a.scales.values():
+            self.assertIsInstance(value, int)
+            self.assertGreaterEqual(value, 0)
+            self.assertLessEqual(value, 100)
+
+    def test_warm_phrase(self):
+        a = analyze("о, молодец, то что надо, спассибо")
+        self.assertGreaterEqual(a.scales["sat"], 60)
+        self.assertIn("warm", a.signals)
+        self.assertIn("typo", a.signals)
+        self.assertEqual(a.scales["ang"], 0)
+        self.assertEqual(a.scales["irr"], 0)
+        self.assertFalse(a.prof)
+        self.assertLess(a.signals.index("typo"), a.signals.index("warm"))
+
+    def test_profanity_phrase(self):
+        a = analyze("ты что, бля, сделал?")
+        self.assertTrue(a.prof)
+        self.assertGreaterEqual(a.scales["ang"], 60)
+        self.assertEqual(a.scales["sat"], 0)
+        self.assertIn("prof", a.signals)
+        self.assertIn("б***", a.quote)
+        self.assertNotIn("бля", a.quote.lower())
+        self.assertIsNone(PROF_CHECK_RE.search(a.quote))
+
+    def test_neutral_phrase(self):
+        a = analyze("ок")
+        self.assertEqual(
+            a.scales, {"ang": 0, "irr": 0, "sat": 0, "frz": 0, "urg": 0}
+        )
+        self.assertEqual(a.signals, [])
+        self.assertFalse(a.prof)
+        self.assertEqual(a.quote, "ок")
+
+    def test_signals_fixed_order(self):
+        a = analyze("ТЫ БЛЯ!!!")
+        self.assertEqual(a.signals, ["caps", "prof", "typo", "burst"])
+        self.assertEqual(a.scales["ang"], 100)
+
+    def test_caps_rule_ratio_or_full_uppercase_word(self):
+        # Ratio < 0.5, but a fully uppercase word of >= 4 letters gives caps.
+        a = analyze("привет ВСЕМ")
+        self.assertLess(4 / len("приветВСЕМ"), 0.5)
+        self.assertIn("caps", a.signals)
+        # Ratio < 0.5 and no fully uppercase word -> no caps.
+        b = analyze("Привет всем")
+        self.assertNotIn("caps", b.signals)
+
+
+class TestTypoAndBurst(unittest.TestCase):
+    """TZ §8 case 2: typo/frz detection."""
+
+    def test_double_letter_spassibo(self):
+        a = analyze("спассибо")
+        self.assertIn("typo", a.signals)
+        self.assertGreaterEqual(a.scales["frz"], 15)
+
+    def test_glued_comma(self):
+        a = analyze("слово,слово")
+        self.assertIn("typo", a.signals)
+        self.assertGreaterEqual(a.scales["frz"], 15)
+
+    def test_mixed_cyrillic_latin_word(self):
+        a = analyze("cлово")  # Latin 'c' + Cyrillic 'лово'
+        self.assertIn("typo", a.signals)
+        self.assertGreaterEqual(a.scales["frz"], 15)
+
+    def test_double_bang_burst(self):
+        a = analyze("!!!")
+        self.assertIn("burst", a.signals)
+        self.assertIn("typo", a.signals)
+        self.assertGreaterEqual(a.scales["frz"], 10)
+
+    def test_clean_phrase_has_no_signals(self):
+        a = analyze("привет мир")
+        self.assertEqual(a.signals, [])
+        self.assertEqual(a.scales["frz"], 0)
+
+    def test_decimal_point_is_not_typo(self):
+        a = analyze("3.14")
+        self.assertNotIn("typo", a.signals)
+
+    def test_single_word_counted_once(self):
+        # A word with both a doubled letter and mixed script counts once.
+        a = analyze("cпaссибо")  # Latin c and a, Cyrillic п, сс
+        self.assertIn("typo", a.signals)
+        self.assertEqual(a.scales["frz"], 15)
+
+
+class TestQuoteMasking(unittest.TestCase):
+    """TZ §8 case 3: masking, length, word-boundary truncation."""
+
+    def test_masks_all_profanity_preserving_case(self):
+        a = analyze("БЛЯ, ХУЙ")
+        self.assertTrue(a.prof)
+        self.assertEqual(a.quote, "Б***, Х***")
+        self.assertIsNone(PROF_CHECK_RE.search(a.quote))
+
+    def test_masks_english_profanity(self):
+        a = analyze("fuck this shit, bitch")
+        self.assertTrue(a.prof)
+        self.assertEqual(a.quote, "f*** this s***, b***")
+        self.assertIsNone(PROF_CHECK_RE.search(a.quote))
+
+    def test_quote_has_no_prof_match(self):
+        for text in (
+            "ты что, бля, сделал?",
+            "пизда, ебать, сука, хуй",
+            "fucking shit bitch",
+        ):
+            with self.subTest(text=text):
+                a = analyze(text)
+                self.assertLessEqual(len(a.quote), 240)
+                self.assertIsNone(PROF_CHECK_RE.search(a.quote))
+
+    def test_long_quote_truncated_at_word_boundary(self):
+        long_line = " ".join("слово{0}".format(i) for i in range(100))
+        a = analyze(long_line)
+        self.assertLessEqual(len(a.quote), 240)
+        self.assertTrue(long_line.startswith(a.quote))
+        self.assertEqual(long_line[len(a.quote)], " ")
+        self.assertEqual(a.quote, a.quote.strip())
+
+    def test_long_quote_without_spaces_cut_by_char(self):
+        a = analyze("a" * 500)
+        self.assertEqual(len(a.quote), 240)
+        self.assertEqual(a.quote, "a" * 240)
+
+    def test_quote_is_first_line_with_collapsed_spaces(self):
+        a = analyze("первая    строка\tтекста\nвторая строка")
+        self.assertEqual(a.quote, "первая строка текста")
+
+    def test_text_truncated_to_2000_before_analysis(self):
+        # Uppercase/urgency after the 2000-char limit must be ignored.
+        text = ("а " * 1000) + "СРОЧНО!!!"
+        a = analyze(text)
+        self.assertEqual(
+            a.scales, {"ang": 0, "irr": 0, "sat": 0, "frz": 0, "urg": 0}
+        )
+        self.assertEqual(a.signals, [])
+
+    def test_prof_inflections_are_masked_in_quote(self):
+        cases = (
+            ("пиздец, как сломалось", "пизд", "п***, как сломалось"),
+            ("ты что, блядь, сделал?", "бляд", "ты что, б***, сделал?"),
+            ("хуйня какая-то", "хуйн", "х*** какая-то"),
+            ("ебаный в рот, сделай", "ебан", "е*** в рот, сделай"),
+            ("сукин сын, сделай", "сукин", "с*** сын, сделай"),
+        )
+        for text, stem, expected_quote in cases:
+            with self.subTest(text=text):
+                a = analyze(text)
+                self.assertTrue(a.prof)
+                self.assertIn("prof", a.signals)
+                self.assertEqual(a.quote, expected_quote)
+                self.assertNotIn(stem, a.quote.lower())
+                self.assertIsNone(PROF_CHECK_RE.search(a.quote))
+
+    def test_prof_inflections_mask_preserves_case(self):
+        a = analyze("ПИЗДЕЦ, Ёбаный, СУКИН")
+        self.assertTrue(a.prof)
+        self.assertEqual(a.quote, "П***, Ё***, С***")
+
+    def test_ordinary_words_are_not_profanity(self):
+        for word in ("бляха", "сукно", "суккуб", "себя", "небо"):
+            with self.subTest(word=word):
+                a = analyze(word)
+                self.assertFalse(a.prof)
+                self.assertNotIn("prof", a.signals)
+                self.assertEqual(a.quote, word)
+
+
+class TestTranspileWithMeaningFn(unittest.TestCase):
+    """TZ §8 case 4: injected meaning function -> golden packet."""
+
+    GOLDEN = (
+        "@H u->hermes #t88 TASK ^2 ~std h>m\n"
+        "!u[ang:0,irr:0,sat:70,frz:15,urg:0]\n"
+        "sig: typo,warm\n"
+        "quote: о, молодец, то что надо, спассибо\n"
+        "goal: подтвердить результат\n"
+        "out: ack 1line\n"
+        "must: коротко; без воды\n"
+        "no: не переделывать\n"
+        "read: praise\n"
+        "tone: confirm_keep_direction\n"
+    )
+
+    def test_golden_packet(self):
+        meaning = {
+            "goal": "подтвердить результат",
+            "out": "ack 1line",
+            "must": ["коротко", "без воды"],
+            "no": ["не переделывать"],
+            "read": "praise",
+            "tone": "confirm_keep_direction",
+        }
+        result = transpile(
+            "о, молодец, то что надо, спассибо",
+            task_id="t88",
+            meaning_fn=lambda text: meaning,
+        )
+        self.assertIsInstance(result, TranspileResult)
+        self.assertIsInstance(result.packet, WirePacket)
+        self.assertTrue(result.used_model)
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertEqual(result.text, self.GOLDEN)
+        self.assertEqual(result.raw_meanings, meaning)
+        self.assertEqual(result.packet.human, result.analysis.scales)
+        header = result.packet.header
+        self.assertEqual(header.from_, "u")
+        self.assertEqual(header.to, "hermes")
+        self.assertEqual(header.task_id, "t88")
+        self.assertEqual(header.op, "TASK")
+        self.assertEqual(header.priority, 2)
+        self.assertEqual(header.mode, "std")
+        self.assertEqual(header.dir_mode, "h>m")
+
+    def test_body_field_order_follows_spec(self):
+        result = transpile(
+            "о, молодец, то что надо, спассибо",
+            task_id="t88",
+            meaning_fn=lambda t: {
+                "goal": "g",
+                "out": "o",
+                "must": ["m"],
+                "no": ["n"],
+                "read": "praise",
+                "tone": "tone_x",
+            },
+        )
+        lines = result.text.splitlines()
+        self.assertEqual(lines[0], "@H u->hermes #t88 TASK ^2 ~std h>m")
+        self.assertTrue(lines[1].startswith("!u["))
+        positions = {}
+        for prefix in ("sig:", "quote:", "goal:", "out:", "must:", "no:", "read:", "tone:"):
+            matches = [i for i, line in enumerate(lines) if line.startswith(prefix)]
+            self.assertEqual(len(matches), 1, prefix)
+            positions[prefix] = matches[0]
+        self.assertEqual(
+            [positions[p] for p in ("sig:", "quote:", "goal:", "out:", "must:", "no:", "read:", "tone:")],
+            sorted(positions.values()),
+        )
+
+    def test_meaning_fn_receives_normalized_text(self):
+        seen = []
+
+        def meaning_fn(text):
+            seen.append(text)
+            return {"goal": "g", "out": "o"}
+
+        result = transpile("сделай отчёт", meaning_fn=meaning_fn)
+        self.assertEqual(seen, ["сделай отчёт"])
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["goal"], "g")
+        self.assertEqual(result.packet.fields["out"], "o")
+
+    def test_meaning_fn_overrides_network(self):
+        with mock.patch(
+            "urllib.request.urlopen",
+            side_effect=AssertionError("network must not be called"),
+        ):
+            result = transpile(
+                "сделай отчёт",
+                meaning_fn=lambda t: {"goal": "g", "out": "o"},
+            )
+        self.assertTrue(result.used_model)
+        self.assertTrue(parse(result.text).ok)
+
+    def test_meaning_fn_valid_json_string_accepted(self):
+        payload = json.dumps({"goal": "g", "out": "o"}, ensure_ascii=False)
+        result = transpile("сделай отчёт", meaning_fn=lambda t: payload)
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["goal"], "g")
+
+    def test_must_no_cleanup_and_limits(self):
+        result = transpile(
+            "привет",
+            meaning_fn=lambda t: {
+                "goal": "g",
+                "out": "o",
+                "must": [" a\n b ", "c", "d", "e"],
+                "no": [" x ", 5, "y"],
+            },
+        )
+        fields = result.packet.fields
+        self.assertEqual(fields["must"], "a b; c; d")
+        self.assertEqual(fields["no"], "x; y")
+
+    def test_goal_out_truncated_to_limits(self):
+        long_goal = "слово " * 30
+        long_out = "ответ " * 30
+        result = transpile(
+            "привет",
+            meaning_fn=lambda t: {"goal": long_goal, "out": long_out},
+        )
+        self.assertLessEqual(len(result.packet.fields["goal"]), 120)
+        self.assertLessEqual(len(result.packet.fields["out"]), 120)
+        self.assertEqual(result.packet.fields["goal"], " ".join(["слово"] * 20))
+
+    def test_read_invalid_becomes_unclear(self):
+        result = transpile(
+            "привет",
+            meaning_fn=lambda t: {
+                "goal": "g",
+                "out": "o",
+                "read": "SMUG",
+                "tone": "No_Fluff!!!,!! ,action_first?? 123",
+            },
+        )
+        fields = result.packet.fields
+        self.assertEqual(fields["read"], "unclear")
+        self.assertEqual(fields["tone"], "no_fluff,action_first")
+        self.assertLessEqual(len(fields["tone"]), 60)
+        self.assertRegex(fields["tone"], r"^[a-z_,]+$")
+
+    def test_read_vocabulary_is_lowercased(self):
+        result = transpile(
+            "привет",
+            meaning_fn=lambda t: {"goal": "g", "out": "o", "read": "PraIsE"},
+        )
+        self.assertEqual(result.packet.fields["read"], "praise")
+
+    def test_tone_truncated_to_60_chars(self):
+        result = transpile(
+            "привет",
+            meaning_fn=lambda t: {"goal": "g", "out": "o", "tone": "a" * 100},
+        )
+        self.assertEqual(len(result.packet.fields["tone"]), 60)
+
+
+class TestTranspileFallback(unittest.TestCase):
+    """TZ §8 case 5: None / non-dict / broken JSON -> fallback."""
+
+    FALLBACK_TEXT = (
+        "@H u->hermes #t1 TASK ^2 ~std h>m\n"
+        "!u[ang:0,irr:0,sat:0,frz:0,urg:0]\n"
+        "quote: сделай отчёт. подробно\n"
+        "goal: сделай отчёт\n"
+        "out: ack\n"
+    )
+
+    def test_bad_meaning_values_fallback(self):
+        cases = [
+            ("none", lambda t: None),
+            ("int", lambda t: 42),
+            ("list", lambda t: ["goal"]),
+            ("broken_json", lambda t: "{not json"),
+            ("empty_goal", lambda t: {"goal": "", "out": "x"}),
+            ("blank_goal", lambda t: {"goal": "   \n ", "out": "x"}),
+            ("non_dict_json", lambda t: "[1, 2]"),
+        ]
+        for name, fn in cases:
+            with self.subTest(case=name):
+                result = transpile("сделай отчёт. подробно", meaning_fn=fn)
+                self.assertFalse(result.used_model)
+                self.assertIsNone(result.raw_meanings)
+                self.assertEqual(result.text, self.FALLBACK_TEXT)
+                self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+                fields = result.packet.fields
+                self.assertEqual(fields["goal"], "сделай отчёт")
+                self.assertEqual(fields["out"], "ack")
+                for key in ("must", "no", "read", "tone"):
+                    self.assertNotIn(key, fields)
+
+    def test_meaning_fn_exception_fallback(self):
+        def boom(text):
+            raise RuntimeError("boom")
+
+        result = transpile("сделай отчёт", meaning_fn=boom)
+        self.assertFalse(result.used_model)
+        self.assertTrue(parse(result.text).ok)
+        self.assertEqual(result.packet.fields["goal"], "сделай отчёт")
+        self.assertEqual(result.packet.fields["out"], "ack")
+
+    def test_use_model_false_is_offline(self):
+        with mock.patch(
+            "urllib.request.urlopen",
+            side_effect=AssertionError("network must not be called"),
+        ):
+            result = transpile("сделай отчёт", use_model=False)
+        self.assertFalse(result.used_model)
+        self.assertIsNone(result.raw_meanings)
+        self.assertTrue(parse(result.text).ok)
+        self.assertEqual(result.packet.fields["goal"], "сделай отчёт")
+        self.assertEqual(result.packet.fields["out"], "ack")
+
+    def test_fallback_goal_first_phrase_truncated(self):
+        long_phrase = " ".join(["слово"] * 50) + ". Потом"
+        result = transpile(long_phrase, use_model=False)
+        goal = result.packet.fields["goal"]
+        self.assertLessEqual(len(goal), 120)
+        self.assertEqual(goal, " ".join(["слово"] * 20))
+
+    def test_model_errors_fallback(self):
+        def url_fail(req, timeout=None):
+            raise urllib.error.URLError("connection refused")
+
+        def http_500(req, timeout=None):
+            return FakeResponse({"error": "boom"}, status=500)
+
+        def broken_json(req, timeout=None):
+            return chat_response('{"goal": ')
+
+        def empty_goal(req, timeout=None):
+            return chat_response({"goal": "", "out": "x"})
+
+        def bad_outer(req, timeout=None):
+            return FakeResponse(b"not json at all")
+
+        for name, fn in (
+            ("urlerror", url_fail),
+            ("http_500", http_500),
+            ("broken_json", broken_json),
+            ("empty_goal", empty_goal),
+            ("bad_outer", bad_outer),
+        ):
+            with self.subTest(case=name):
+                with mock.patch("urllib.request.urlopen", side_effect=fn):
+                    result = transpile("Сделай отчёт. И ещё")
+                self.assertFalse(result.used_model)
+                self.assertIsNone(result.raw_meanings)
+                self.assertTrue(parse(result.text).ok)
+                self.assertEqual(result.packet.fields["goal"], "Сделай отчёт")
+                self.assertEqual(result.packet.fields["out"], "ack")
+                for key in ("must", "no", "read", "tone"):
+                    self.assertNotIn(key, result.packet.fields)
+
+    def test_meaning_from_model_fallback(self):
+        with mock.patch(
+            "urllib.request.urlopen",
+            side_effect=urllib.error.URLError("no ollama"),
+        ):
+            meaning = meaning_from_model("Сделай отчёт. Потом")
+        self.assertIsInstance(meaning, Meaning)
+        self.assertEqual(meaning.goal, "Сделай отчёт")
+        self.assertEqual(meaning.out, "ack")
+        self.assertEqual(meaning.must, [])
+        self.assertEqual(meaning.no, [])
+        self.assertEqual(meaning.read, "")
+        self.assertEqual(meaning.tone, "")
+
+
+class TestModelClient(unittest.TestCase):
+    """TZ §8 case 7 plus the ollama request/response contract (TZ §5)."""
+
+    def test_request_body_matches_tz(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout=None):
+            captured["url"] = request.full_url
+            captured["timeout"] = timeout
+            captured["headers"] = {
+                k.lower(): v for k, v in request.header_items()
+            }
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return chat_response({"goal": "g", "out": "o", "read": "neutral"})
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = transpile(
+                "привет",
+                host="http://localhost:9999",
+                model="tiny",
+                timeout=3.5,
+            )
+
+        self.assertTrue(result.used_model)
+        self.assertEqual(captured["url"], "http://localhost:9999/api/chat")
+        self.assertEqual(captured["timeout"], 3.5)
+        self.assertEqual(captured["headers"]["content-type"], "application/json")
+        self.assertEqual(
+            captured["body"],
+            {
+                "model": "tiny",
+                "stream": False,
+                "format": "json",
+                "options": {
+                    "temperature": 0,
+                    "num_predict": 200,
+                    "num_ctx": 2048,
+                },
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": "привет"},
+                ],
+            },
+        )
+
+    def test_user_content_truncated_to_2000_at_space(self):
+        captured = {}
+
+        def fake_urlopen(request, timeout=None):
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return chat_response({"goal": "g", "out": "o"})
+
+        long_text = "а " * 1200  # 2400 chars
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            transpile(long_text)
+        user_content = captured["body"]["messages"][1]["content"]
+        self.assertLessEqual(len(user_content), 2000)
+        self.assertEqual(user_content, "а " * 999 + "а")
+
+    def test_native_ollama_response_shape(self):
+        inner = {"goal": "g", "out": "o", "must": [], "no": [], "read": "hurry", "tone": ""}
+
+        def fake_urlopen(request, timeout=None):
+            return FakeResponse(
+                {"model": "tiny", "message": {"role": "assistant", "content": json.dumps(inner, ensure_ascii=False)}, "done": True}
+            )
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = transpile("привет")
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["goal"], "g")
+        self.assertEqual(result.packet.fields["read"], "hurry")
+
+    def test_dirty_model_output_is_post_processed(self):
+        inner = {
+            "goal": "  Сделай   отчёт \n за неделю  ",
+            "out": "  таблица  ",
+            "must": [" a\n b ", "c", "d", "e"],
+            "no": ["не выдумывать"],
+            "read": "PRAISE",
+            "tone": "No_Fluff!!!,!! ,action_first?? 123",
+        }
+        with mock.patch(
+            "urllib.request.urlopen", return_value=chat_response(inner)
+        ):
+            result = transpile("сделай отчёт по продажам за неделю")
+        self.assertTrue(result.used_model)
+        fields = result.packet.fields
+        self.assertEqual(fields["goal"], "Сделай отчёт за неделю")
+        self.assertEqual(fields["out"], "таблица")
+        self.assertEqual(fields["must"], "a b; c; d")
+        self.assertEqual(fields["no"], "не выдумывать")
+        self.assertEqual(fields["read"], "praise")
+        self.assertEqual(fields["tone"], "no_fluff,action_first")
+        self.assertIsNotNone(result.raw_meanings)
+        raw = result.raw_meanings or {}
+        self.assertEqual(raw["must"], ["a b", "c", "d"])
+
+    def test_system_prompt_requirements(self):
+        for needle in (
+            "Microwire",
+            "JSON",
+            "goal",
+            "out",
+            "must",
+            "no",
+            "read",
+            "tone",
+            "neutral",
+            "praise",
+            "sarcasm",
+            "angry",
+            "hurry",
+            "unclear",
+            "no_fluff,action_first",
+            "120",
+        ):
+            self.assertIn(needle, SYSTEM_PROMPT)
+
+    def test_meaning_from_model_success(self):
+        inner = {
+            "goal": "g",
+            "out": "o",
+            "must": ["m"],
+            "no": ["n"],
+            "read": "praise",
+            "tone": "tone_x",
+        }
+        with mock.patch(
+            "urllib.request.urlopen", return_value=chat_response(inner)
+        ):
+            meaning = meaning_from_model("привет")
+        self.assertIsInstance(meaning, Meaning)
+        self.assertEqual(meaning.goal, "g")
+        self.assertEqual(meaning.out, "o")
+        self.assertEqual(meaning.must, ["m"])
+        self.assertEqual(meaning.no, ["n"])
+        self.assertEqual(meaning.read, "praise")
+        self.assertEqual(meaning.tone, "tone_x")
+
+
+class TestTranspileOptions(unittest.TestCase):
+    """TZ §6/§9: op validation and header options."""
+
+    def test_unknown_operator_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            transpile("привет", op="NOPE", use_model=False)
+
+    def test_unknown_operator_checked_before_network(self):
+        with mock.patch(
+            "urllib.request.urlopen",
+            side_effect=AssertionError("network must not be called"),
+        ):
+            with self.assertRaises(ValueError):
+                transpile("привет", op="NOPE")
+
+    def test_custom_header_options(self):
+        result = transpile(
+            "ок",
+            sender="alice",
+            receiver="bob",
+            task_id="t42.1",
+            op="CTX",
+            priority=1,
+            mode="safe",
+            use_model=False,
+        )
+        self.assertTrue(parse(result.text).ok)
+        header = result.packet.header
+        self.assertEqual(header.from_, "alice")
+        self.assertEqual(header.to, "bob")
+        self.assertEqual(header.task_id, "t42.1")
+        self.assertEqual(header.op, "CTX")
+        self.assertEqual(header.priority, 1)
+        self.assertEqual(header.mode, "safe")
+        self.assertEqual(header.dir_mode, "h>m")
+        self.assertEqual(
+            result.text.splitlines()[0], "@H alice->bob #t42.1 CTX ^1 ~safe h>m"
+        )
+
+    def test_invalid_packet_raises_runtime_error(self):
+        # ASK requires ask:, which the h>m transpiler body does not emit.
+        with self.assertRaises(RuntimeError):
+            transpile("ок", op="ASK", use_model=False)
+
+
+class TestCliTranspile(unittest.TestCase):
+    """TZ §8 case 8: CLI subcommand."""
+
+    def test_cli_stdin_no_model(self):
+        proc = run_cli(
+            "transpile",
+            "--from",
+            "u",
+            "--to",
+            "hermes",
+            "--id",
+            "t1",
+            "--no-model",
+            "-",
+            input_text="сделай отчёт",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertTrue(
+            proc.stdout.startswith("@H u->hermes #t1 TASK"), proc.stdout
+        )
+        self.assertTrue(proc.stdout.endswith("\n"))
+        self.assertIn("h>m", proc.stdout.splitlines()[0])
+        self.assertIn("goal: сделай отчёт", proc.stdout)
+        self.assertIn("out: ack", proc.stdout)
+        self.assertTrue(parse(proc.stdout).ok)
+
+    def test_cli_file_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "human.txt"
+            path.write_text("спассибо за работу", encoding="utf-8")
+            proc = run_cli(
+                "transpile",
+                "--from",
+                "u",
+                "--to",
+                "hermes",
+                "--id",
+                "t9",
+                "--no-model",
+                str(path),
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.startswith("@H u->hermes #t9 TASK"))
+        self.assertIn("sig: typo,warm", proc.stdout)
+        self.assertTrue(parse(proc.stdout).ok)
+
+    def test_cli_missing_file_exit_2(self):
+        missing = os.path.join(tempfile.gettempdir(), "microwire-no-such-file.txt")
+        proc = run_cli(
+            "transpile",
+            "--from",
+            "u",
+            "--to",
+            "hermes",
+            "--id",
+            "t1",
+            "--no-model",
+            missing,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotEqual(proc.stderr.strip(), "")
+        self.assertEqual(proc.stdout, "")
+
+    def test_cli_bad_operator_exit_2(self):
+        proc = run_cli(
+            "transpile",
+            "--from",
+            "u",
+            "--to",
+            "hermes",
+            "--id",
+            "t1",
+            "--op",
+            "NOPE",
+            "--no-model",
+            "-",
+            input_text="привет",
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotEqual(proc.stderr.strip(), "")
+
+    def test_cli_options_passed_through(self):
+        proc = run_cli(
+            "transpile",
+            "--from",
+            "u",
+            "--to",
+            "hermes",
+            "--id",
+            "t3",
+            "--op",
+            "CTX",
+            "--prio",
+            "1",
+            "--mode",
+            "safe",
+            "--no-model",
+            "-",
+            input_text="ок",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(
+            proc.stdout.startswith("@H u->hermes #t3 CTX ^1 ~safe h>m")
+        )
+        self.assertTrue(parse(proc.stdout).ok)
+
+    def test_cli_parser_description(self):
+        proc = run_cli("--help")
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("Microwire protocol engine", proc.stdout)
+
+
+class TestOllamaLive(unittest.TestCase):
+    """TZ §8 case 9: live ollama test, skipped when unavailable."""
+
+    HOST = "http://127.0.0.1:11434"
+
+    def test_live_ollama_transpile(self):
+        try:
+            with urllib.request.urlopen(self.HOST + "/api/tags", timeout=2) as resp:
+                status = getattr(resp, "status", 200)
+        except Exception:
+            self.skipTest("ollama not available")
+        if status != 200:
+            self.skipTest("ollama not available")
+
+        result = transpile("сделай отчёт по продажам за неделю")
+        self.assertTrue(result.used_model)
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+        self.assertTrue(result.packet.fields.get("goal"))
+
+
+if __name__ == "__main__":
+    unittest.main()
