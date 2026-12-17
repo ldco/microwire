@@ -120,7 +120,7 @@ in `h>m`, otherwise `E_MODE`. They live in the body, not in the header.
 !u[ang:0,irr:0,sat:92,frz:15]
 sig: warm
 goal: confirm result matches expectation
-tone: confirm_keep_direction
+tone: warm
 out: ack 1line
 ```
 
@@ -357,7 +357,7 @@ v1.1 добавляет в заголовок необязательный ма�
 !u[ang:0,irr:0,sat:92,frz:15]
 sig: warm
 goal: confirm result matches expectation
-tone: confirm_keep_direction
+tone: warm
 out: ack 1line
 ```
 

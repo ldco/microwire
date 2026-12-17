@@ -910,7 +910,7 @@ class TestDirectionModes(unittest.TestCase):
         "sig: warm\n"
         "quote: о, молодец, то что надо, спассибо\n"
         "goal: confirm result matches expectation\n"
-        "tone: confirm_keep_direction\n"
+        "tone: warm\n"
         "out: ack 1line\n"
     )
 

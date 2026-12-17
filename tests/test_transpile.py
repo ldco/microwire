@@ -500,7 +500,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         )
         self.assertEqual(result.packet.fields["read"], "praise")
 
-    def test_tone_truncated_to_60_chars(self):
+    def test_tone_deduplicated_to_allowed_vocab(self):
         result = transpile(
             "привет",
             meaning_fn=lambda t: {

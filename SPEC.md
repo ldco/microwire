@@ -249,7 +249,7 @@ c.ts,4,W,any_type
 sig: warm
 quote: о, молодец, то что надо, спассибо
 goal: confirm result matches expectation
-tone: confirm_keep_direction
+tone: warm
 out: ack 1line
 ```
 
