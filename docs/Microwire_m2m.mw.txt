@@ -1,0 +1,18 @@
+@H v1 m->m #mw-explain SYNC ^3 ~min m>m
+lang: ru
+sum: MW=proto: @H from->to #id OP ^p ~m dir + key:val + @tbl + refs; flat; check=strict; tok=min
+goal: doc mw: def+why+lim
+out: htext
+must: style=plain
+no: pkt_dump; mult_claim
+max: 300 tok
+@tbl[facts:k,v]
+def,proto=@H from->to #id OP ^p ~m dir + key:val + @tbl + refs
+ops,TASK CTX ABORT|OK ERR NEED|ASK SYNC
+modes,min=strong; std=unknown; safe=weak:1task+must+no
+gain,tok=keys+markers+tbl; on=chains+lists; measure
+contract,out+max+must+no=explicit; no guess
+fail,bad=>ERR E_*; whole; no half-parse
+refs,>150-200tok=>@file/@art/@mem
+tone,h>m: !u=code 0..100; sig/read/tone
+lim,no reason squeeze; A2A=transport; MW=dense
