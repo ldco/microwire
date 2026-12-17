@@ -84,14 +84,22 @@ def _serialize_field(key: str, value: str) -> List[str]:
 
 
 def escape_cell(value: str) -> str:
-    """Escape one table cell: backslash, comma and newline (SPEC §6)."""
+    """Escape one table cell: backslash, comma and newline (SPEC §6).
 
-    return (
-        str(value)
-        .replace("\\", "\\\\")
+    Cells that begin with a double quote or have leading/trailing whitespace
+    are wrapped in CSV double quotes (internal quotes doubled), so the cell
+    survives a serialize -> parse round-trip unambiguously.
+    """
+
+    text = str(value)
+    escaped = (
+        text.replace("\\", "\\\\")
         .replace(",", "\\,")
         .replace("\n", "\\n")
     )
+    if text.startswith('"') or text != text.strip():
+        escaped = '"' + escaped.replace('"', '""') + '"'
+    return escaped
 
 
 def _serialize_table_header(table: WireTable) -> str:

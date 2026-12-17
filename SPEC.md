@@ -167,6 +167,7 @@ ask: allow 60s skew or fix server ntp?
 @H orch->ext:legal #t14.2 ASK ^2 ~std
 in: @art:policy_draft_v2 (text, 4p)
 goal: check 152-fz consent clause presence
+ask: is the 152-fz consent clause present in the draft?
 out: status(ok|miss) + exact missing fields
 max: 120 tok
 ```

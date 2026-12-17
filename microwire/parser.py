@@ -17,7 +17,6 @@ from .types import (
     MODES,
     OPERATORS,
     W_FALLBACK,
-    W_MISSING,
     W_SHIFT,
     W_TEXT,
     W_UNKNOWN,
@@ -514,14 +513,10 @@ def parse(
                 format_issue(E_MISSING, "ERR requires err: or sum:", header_line_no)
             )
     elif header.op in ("NEED", "ASK"):
-        if not (has("ask") or has("sum")):
-            # TZ §3.2: softer for NEED/ASK (SPEC §7 example ASK has neither).
-            warnings.append(
-                format_issue(
-                    W_MISSING,
-                    "{0} should include ask: or sum:".format(header.op),
-                    header_line_no,
-                )
+        # SPEC §8 is canon: ask: is required for NEED/ASK (sum: is not a substitute).
+        if not has("ask"):
+            errors.append(
+                format_issue(E_MISSING, "{0} requires ask:".format(header.op), header_line_no)
             )
 
     # Reference validation: only in: and ref: values (SPEC §5).

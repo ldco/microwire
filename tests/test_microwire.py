@@ -34,7 +34,6 @@ from microwire.types import (
     E_TBL,
     E_TRUNC,
     W_FALLBACK,
-    W_MISSING,
     W_SHIFT,
     W_UNKNOWN,
     W_WEAK_TABLES,
@@ -270,6 +269,35 @@ class TestTables(unittest.TestCase):
         self.assertEqual(len(result.packet.tables), 1)
         self.assertEqual(result.packet.tables[0].rows, [["1", "2"]])
         self.assertIn("tail", result.packet.fields["sum"])
+
+    def test_cell_quoting_round_trip_for_leading_quote_and_edge_whitespace(self):
+        rows = [
+            ['"quoted', "v"],
+            ['"', ""],
+            ["plain", " pad "],
+            [" leading", "trailing "],
+            [' "both ', '"a,i\\m"'],
+        ]
+        packet = make_packet(
+            op="OK",
+            fields={"sum": "table"},
+            tables=[WireTable(name="q", columns=["c1", "c2"], rows=rows)],
+            mode="min",
+        )
+        rendered = serialize(packet)
+        # The leading-quote cell is CSV-quoted with the internal quote doubled,
+        # and cells with edge whitespace are quoted to preserve the spaces.
+        self.assertIn('"""quoted",v', rendered)
+        self.assertIn('plain," pad "', rendered)
+
+        again = parse(rendered)
+        self.assertTrue(again.ok, again.errors)
+        self.assertEqual(again.packet.tables[0].rows, rows)
+
+        # A cell that is just an edge-space string and a quoted empty cell.
+        self.assertEqual(
+            parse(rendered).packet.tables[0].rows[1], ['"', ""]
+        )
 
     def test_expand_tables_helper(self):
         packet = make_packet(
@@ -685,14 +713,23 @@ class TestValidator(unittest.TestCase):
         self.assertFalse(err_missing.ok)
         self.assertTrue(has_code(err_missing.errors, E_MISSING))
 
-    def test_need_and_ask_missing_ask_are_soft_warning(self):
+    def test_need_and_ask_without_ask_are_e_missing(self):
+        for op in ("NEED", "ASK"):
+            with self.subTest(op=op):
+                # SPEC §8: ask: is mandatory; sum: is not a substitute.
+                result = parse(
+                    "@H v1 sub:a->orch #t1 {0} ^1 ~min\ngoal: x\nsum: context\n".format(op)
+                )
+                self.assertFalse(result.ok)
+                self.assertTrue(has_code(result.errors, E_MISSING), result.errors)
+
+    def test_need_and_ask_with_ask_are_valid(self):
         for op in ("NEED", "ASK"):
             with self.subTest(op=op):
                 result = parse(
-                    "@H v1 sub:a->orch #t1 {0} ^1 ~min\ngoal: x\n".format(op)
+                    "@H v1 sub:a->orch #t1 {0} ^1 ~min\nask: what now?\n".format(op)
                 )
                 self.assertTrue(result.ok, result.errors)
-                self.assertTrue(has_code(result.warnings, W_MISSING))
 
     def test_size_limit_e_size(self):
         text = PACKETS["SYNC"]
