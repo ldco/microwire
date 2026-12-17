@@ -140,8 +140,9 @@ out: ack 1line
 - **`read:` — transpiler hypothesis** about the human's reaction (one line).
   Marked as a hypothesis; the receiver may override it. The transpiler always
   emits it (model value when valid, otherwise derived from the scales).
-- **`tone:` — reply tone directive**, e.g. `no_fluff,action_first`. Derived
-  from `read:` when the model gives none.
+- **`tone:` — reply tone directive**, e.g. `no_fluff,action_first`. The
+  transpiler keeps only `calm|action_first|no_fluff|warm|hurry` tokens; when
+  the model gives none, it is derived from `read:`.
 
 **Rule of understanding.** Understanding the reaction is the receiver's job: it
 reads `sig:`, `!u[...]`, `read:`, the meaning fields and its own context and
@@ -161,10 +162,15 @@ local model (`qwen2.5:0.5b` via ollama) only supplies meaning — `goal`, `out`,
 stays Russian, English stays English); `read` and `tone` are Latin tokens.
 
 A model goal is accepted only when it shares at least one content word with the
-input text, so hallucinated goals are rejected. `read:` and `tone:` are always
-resolved: a valid model value is preserved; otherwise they are derived
-deterministically from the scales (`angry`/`hurry`/`praise`/`neutral`, plus the
-matching tone directive). If the model is unavailable, returns broken JSON or a
+input text, so hallucinated goals are rejected. Every model field is sanitized
+before it reaches the packet: profanity is masked everywhere (`goal`, `out`,
+`must`, `no`, `read`, `tone`); `out` is at most 60 chars and any digit absent
+from the input turns it into `ack`; `must`/`no` items are capped at 3 items of
+60 chars and dropped unless they share a content word with the input; `read` is
+always resolved — a valid non-`neutral`/non-`unclear` value is kept, otherwise
+it is derived/overridden deterministically from the scales (`angry`/`hurry`/
+`praise`/`neutral`), and `tone` is filtered to the allowed vocabulary or
+derived from `read`. If the model is unavailable, returns broken JSON or a
 rejected goal, the transpiler falls back to deterministic code: the first
 phrase of the source text becomes `goal`, `out: ack`, and `read`/`tone` come
 from the scales. `--no-model` forces that offline path; `--with-quote` adds the
@@ -371,7 +377,9 @@ out: ack 1line
   Помечена как гипотеза: получатель вправе переопределить. Транспилятор пишет
   её всегда (валидное значение модели либо вывод из шкал).
 - **`tone:` — директива тона ответа**, например `no_fluff,action_first`.
-  Если модель не дала тон, он выводится из `read:`.
+  Транспилятор пропускает только токены
+  `calm|action_first|no_fluff|warm|hurry`; если модель не дала тон, он
+  выводится из `read:`.
 
 **Правило понимания.** Понимание реакции — обязанность агента-получателя: он
 читает `sig:`, `!u[...]`, `read:`, поля смысла и свой контекст и сам выбирает
@@ -390,10 +398,15 @@ out: ack 1line
 английский — по-английски); `read` и `tone` — латинские токены.
 
 Цель модели принимается, только если делит хотя бы одно содержательное слово
-с входным текстом, поэтому выдуманные цели отклоняются. `read:` и `tone:`
-разрешаются всегда: валидное значение модели сохраняется, иначе они выводятся
-детерминированно из шкал (`angry`/`hurry`/`praise`/`neutral` и
-соответствующий тон). Если модель недоступна, вернула битый JSON или
+с входным текстом, поэтому выдуманные цели отклоняются. Каждое поле модели
+санируется до попадания в пакет: мат маскируется везде (`goal`, `out`, `must`,
+`no`, `read`, `tone`); `out` — не длиннее 60 символов, и любая цифра, которой
+нет во входном тексте, превращает его в `ack`; элементы `must`/`no` — до 3
+пунктов по 60 символов, без общего содержательного слова с входом
+выбрасываются; `read:` разрешается всегда — валидное значение не из
+`neutral`/`unclear` сохраняется, иначе выводится/согласуется детерминированно
+со шкалами (`angry`/`hurry`/`praise`/`neutral`), а `tone` фильтруется по
+словарю или выводится из `read`. Если модель недоступна, вернула битый JSON или
 отклонённый `goal`, транспилятор переходит на детерминированный fallback:
 `goal` — первая фраза текста, `out: ack`, `read`/`tone` из шкал. Флаг
 `--no-model` включает этот офлайн-путь принудительно, `--with-quote` добавляет

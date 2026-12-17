@@ -24,7 +24,15 @@ from microwire import (
     parse,
     transpile,
 )
-from microwire.transpile import SYSTEM_PROMPT
+from microwire.transpile import (
+    SYSTEM_PROMPT,
+    _clean_items,
+    _clean_out,
+    _clean_read,
+    _clean_tone,
+    _resolve_read,
+    _resolve_read_tone,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -309,21 +317,21 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         "!u[ang:0,irr:0,sat:70,frz:15,urg:0]\n"
         "sig: typo,warm\n"
         "goal: принять спассибо\n"
-        "out: ack 1line\n"
-        "must: коротко; без воды\n"
-        "no: не переделывать\n"
+        "out: ack\n"
+        "must: молодец\n"
+        "no: надо\n"
         "read: praise\n"
-        "tone: confirm_keep_direction\n"
+        "tone: warm\n"
     )
 
     def test_golden_packet(self):
         meaning = {
             "goal": "принять спассибо",
-            "out": "ack 1line",
-            "must": ["коротко", "без воды"],
-            "no": ["не переделывать"],
+            "out": "ack",
+            "must": ["молодец"],
+            "no": ["надо"],
             "read": "praise",
-            "tone": "confirm_keep_direction",
+            "tone": "warm",
         }
         result = transpile(
             "о, молодец, то что надо, спассибо",
@@ -354,10 +362,10 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
             meaning_fn=lambda t: {
                 "goal": "молодец",
                 "out": "o",
-                "must": ["m"],
-                "no": ["n"],
+                "must": ["молодец"],
+                "no": ["надо"],
                 "read": "praise",
-                "tone": "tone_x",
+                "tone": "warm",
             },
         )
         lines = result.text.splitlines()
@@ -382,10 +390,10 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
             meaning_fn=lambda t: {
                 "goal": "молодец",
                 "out": "o",
-                "must": ["m"],
-                "no": ["n"],
+                "must": ["молодец"],
+                "no": ["надо"],
                 "read": "praise",
-                "tone": "tone_x",
+                "tone": "warm",
             },
         )
         lines = result.text.splitlines()
@@ -439,13 +447,13 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
             meaning_fn=lambda t: {
                 "goal": "привет",
                 "out": "o",
-                "must": [" a\n b ", "c", "d", "e"],
-                "no": [" x ", 5, "y"],
+                "must": [" привет\n мир ", "привет", "привет", "привет"],
+                "no": [" привет ", 5, "привет"],
             },
         )
         fields = result.packet.fields
-        self.assertEqual(fields["must"], "a b; c; d")
-        self.assertEqual(fields["no"], "x; y")
+        self.assertEqual(fields["must"], "привет мир; привет; привет")
+        self.assertEqual(fields["no"], "привет; привет")
 
     def test_goal_out_truncated_to_limits(self):
         long_word = "слово" + "о" * 20
@@ -457,10 +465,14 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
         )
         self.assertTrue(result.used_model)
         self.assertLessEqual(len(result.packet.fields["goal"]), 120)
-        self.assertLessEqual(len(result.packet.fields["out"]), 120)
+        self.assertLessEqual(len(result.packet.fields["out"]), 60)
         self.assertEqual(
             result.packet.fields["goal"],
             "слово " + " ".join([long_word] * 4),
+        )
+        self.assertEqual(
+            result.packet.fields["out"],
+            " ".join(["ответ"] * 10),
         )
 
     def test_read_invalid_derived_from_scales(self):
@@ -491,9 +503,16 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
     def test_tone_truncated_to_60_chars(self):
         result = transpile(
             "привет",
-            meaning_fn=lambda t: {"goal": "привет", "out": "o", "tone": "a" * 100},
+            meaning_fn=lambda t: {
+                "goal": "привет",
+                "out": "o",
+                "read": "praise",
+                "tone": " " + "warm," * 100 + "unknown",
+            },
         )
-        self.assertEqual(len(result.packet.fields["tone"]), 60)
+        tone = result.packet.fields["tone"]
+        self.assertLessEqual(len(tone), 60)
+        self.assertEqual(tone, "warm")
 
 
 class TestTranspileFallback(unittest.TestCase):
@@ -687,8 +706,8 @@ class TestModelClient(unittest.TestCase):
         inner = {
             "goal": "  Сделай   отчёт \n за неделю  ",
             "out": "  таблица  ",
-            "must": [" a\n b ", "c", "d", "e"],
-            "no": ["не выдумывать"],
+            "must": [" отчёт\n за ", "неделю", "выдумка", "ещё"],
+            "no": ["неделю не трогать"],
             "read": "PRAISE",
             "tone": "No_Fluff!!!,!! ,action_first?? 123",
         }
@@ -700,13 +719,13 @@ class TestModelClient(unittest.TestCase):
         fields = result.packet.fields
         self.assertEqual(fields["goal"], "Сделай отчёт за неделю")
         self.assertEqual(fields["out"], "таблица")
-        self.assertEqual(fields["must"], "a b; c; d")
-        self.assertEqual(fields["no"], "не выдумывать")
+        self.assertEqual(fields["must"], "отчёт за; неделю")
+        self.assertEqual(fields["no"], "неделю не трогать")
         self.assertEqual(fields["read"], "praise")
         self.assertEqual(fields["tone"], "no_fluff,action_first")
         self.assertIsNotNone(result.raw_meanings)
         raw = result.raw_meanings or {}
-        self.assertEqual(raw["must"], ["a b", "c", "d"])
+        self.assertEqual(raw["must"], ["отчёт за", "неделю"])
 
     def test_system_prompt_requirements(self):
         for needle in (
@@ -725,7 +744,9 @@ class TestModelClient(unittest.TestCase):
             "hurry",
             "unclear",
             "no_fluff,action_first",
+            "calm,action_first,no_fluff,warm,hurry",
             "120",
+            "≤60",
             "2–6",
             "Не выдумывай слова",
         ):
@@ -746,10 +767,10 @@ class TestModelClient(unittest.TestCase):
         inner = {
             "goal": "привет",
             "out": "o",
-            "must": ["m"],
-            "no": ["n"],
+            "must": ["привет"],
+            "no": ["привет"],
             "read": "praise",
-            "tone": "tone_x",
+            "tone": "warm",
         }
         with mock.patch(
             "urllib.request.urlopen", return_value=chat_response(inner)
@@ -758,10 +779,10 @@ class TestModelClient(unittest.TestCase):
         self.assertIsInstance(meaning, Meaning)
         self.assertEqual(meaning.goal, "привет")
         self.assertEqual(meaning.out, "o")
-        self.assertEqual(meaning.must, ["m"])
-        self.assertEqual(meaning.no, ["n"])
+        self.assertEqual(meaning.must, ["привет"])
+        self.assertEqual(meaning.no, ["привет"])
         self.assertEqual(meaning.read, "praise")
-        self.assertEqual(meaning.tone, "tone_x")
+        self.assertEqual(meaning.tone, "warm")
 
 
 class TestTranspileOptions(unittest.TestCase):
@@ -1291,12 +1312,14 @@ class TestReadToneAndQuoteDefaults(unittest.TestCase):
                 "goal": "сделай отчёт",
                 "out": "diff",
                 "read": "sarcasm",
-                "tone": "dry",
+                "tone": "no_fluff,action_first",
             },
         )
         self.assertTrue(result.used_model)
         self.assertEqual(result.packet.fields["read"], "sarcasm")
-        self.assertEqual(result.packet.fields["tone"], "dry")
+        self.assertEqual(
+            result.packet.fields["tone"], "no_fluff,action_first"
+        )
 
     def test_model_valid_unclear_read_preserved_and_no_tone(self):
         result = transpile(
@@ -1349,6 +1372,347 @@ class TestReadToneAndQuoteDefaults(unittest.TestCase):
                 self.assertTrue(bool(result.packet.fields["read"]))
                 parsed = parse(result.text)
                 self.assertTrue(parsed.ok, parsed.errors)
+
+
+class TestMeaningFieldSanitization(unittest.TestCase):
+    """SPEC §10.2: every model-provided meaning field is sanitized."""
+
+    ANGRY_TEXT = (
+        "Блядь ну что это за пиздец!!! Доделай уже наконец !!!!!! "
+        "Ааааааа!!!!! Блядь!!!!"
+    )
+
+    @staticmethod
+    def _analysis(**scales):
+        merged = {"ang": 0, "irr": 0, "sat": 0, "frz": 0, "urg": 0}
+        merged.update(scales)
+        return Analysis(scales=merged, signals=[], quote="", prof=False)
+
+    def test_observed_angry_model_output_sanitized(self):
+        meaning = {
+            "goal": "доделай",
+            "out": "наконец",
+            "must": ["наконец"],
+            "no": ["аааааа; блядь; блядь ну что это за пиздец!!!"],
+            "read": "neutral",
+            "tone": "angry",
+        }
+        result = transpile(self.ANGRY_TEXT, meaning_fn=lambda t: meaning)
+        self.assertTrue(result.used_model)
+        fields = result.packet.fields
+        self.assertEqual(fields["goal"], "доделай")
+        self.assertEqual(fields["out"], "наконец")
+        self.assertEqual(fields["must"], "наконец")
+        self.assertNotIn("no", fields)
+        self.assertEqual(fields["read"], "angry")
+        self.assertEqual(fields["tone"], "calm,action_first")
+        for name, value in fields.items():
+            with self.subTest(field=name):
+                self.assertIsNone(PROF_CHECK_RE.search(str(value)))
+                self.assertNotIn("блядь", str(value).lower())
+                self.assertNotIn("пиздец", str(value).lower())
+        self.assertNotIn("аааааа", fields.get("must", ""))
+        self.assertNotIn("аааааа", fields.get("no", ""))
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_observed_hallucinated_out_with_digits_becomes_ack(self):
+        result = transpile(
+            "сделай отчёт по продажам за неделю",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": (
+                    "Вот отчет по продажам за неделю: - Всего продано: 10000 "
+                    "- Средняя цена: 100 - Неделя продаж: 14 дней"
+                ),
+                "read": "neutral",
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertEqual(result.packet.fields["out"], "ack")
+
+    def test_observed_english_out_accepted_and_junk_items_dropped(self):
+        result = transpile(
+            "login button is broken",
+            meaning_fn=lambda t: {
+                "goal": "fix login button",
+                "out": "login button is broken",
+                "must": ["login button", "totally invented words"],
+                "no": ["invented restriction"],
+                "read": "neutral",
+            },
+        )
+        self.assertTrue(result.used_model)
+        fields = result.packet.fields
+        self.assertEqual(fields["out"], "login button is broken")
+        self.assertEqual(fields["must"], "login button")
+        self.assertNotIn("no", fields)
+
+    def test_profanity_masked_in_out_must_no(self):
+        text = "сделай отчёт по продажам"
+        self.assertEqual(_clean_out("fuck отчёт", text), "f*** отчёт")
+        self.assertEqual(_clean_items(["shit отчёт"], text), ["s*** отчёт"])
+        self.assertEqual(
+            _clean_items(["fuck продажам"], text), ["f*** продажам"]
+        )
+
+    def test_model_profanity_masked_in_all_emitted_fields(self):
+        result = transpile(
+            "сделай отчёт по продажам",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "fuck отчёт",
+                "must": ["shit отчёт"],
+                "no": ["fuck продажам"],
+                "read": "angry",
+                "tone": "fuck,no_fluff",
+            },
+        )
+        self.assertTrue(result.used_model)
+        fields = result.packet.fields
+        self.assertEqual(fields["out"], "f*** отчёт")
+        self.assertEqual(fields["must"], "s*** отчёт")
+        self.assertEqual(fields["no"], "f*** продажам")
+        self.assertEqual(fields["tone"], "no_fluff")
+        for name, value in fields.items():
+            with self.subTest(field=name):
+                self.assertIsNone(PROF_CHECK_RE.search(str(value)))
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+
+    def test_profanity_masked_in_read_and_tone_before_validation(self):
+        self.assertEqual(_clean_read("блядь"), "")
+        self.assertEqual(_clean_read("angry"), "angry")
+        self.assertEqual(_clean_tone("блядь,calm"), "calm")
+        result = transpile(
+            self.ANGRY_TEXT,
+            meaning_fn=lambda t: {
+                "goal": "доделай",
+                "out": "наконец",
+                "read": "блядь",
+                "tone": "fuck",
+            },
+        )
+        self.assertEqual(result.packet.fields["read"], "angry")
+        self.assertEqual(result.packet.fields["tone"], "calm,action_first")
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+
+    def test_out_must_no_capped_at_60_chars_at_word_boundary(self):
+        text = "слово сделай"
+        long_text = " ".join(["слово"] * 30)
+        expected = " ".join(["слово"] * 10)
+        out = _clean_out(long_text, text)
+        self.assertEqual(out, expected)
+        self.assertLessEqual(len(out), 60)
+        for items in (
+            _clean_items([long_text], text),
+            _clean_items([long_text], text),
+        ):
+            self.assertEqual(items, [expected])
+            self.assertLessEqual(len(items[0]), 60)
+        self.assertEqual(long_text[len(out)], " ")
+        result = transpile(
+            text,
+            meaning_fn=lambda t: {
+                "goal": "слово сделай",
+                "out": long_text,
+                "must": [long_text],
+                "no": [long_text],
+            },
+        )
+        fields = result.packet.fields
+        for key in ("out", "must", "no"):
+            self.assertEqual(fields[key], expected)
+            self.assertLessEqual(len(fields[key]), 60)
+
+    def test_must_no_grounded_and_capped_at_three_items(self):
+        text = "сделай отчёт по продажам"
+        self.assertEqual(
+            _clean_items(
+                ["отчёт один", "отчёт два", "отчёт три", "отчёт четыре"],
+                text,
+            ),
+            ["отчёт один", "отчёт два", "отчёт три"],
+        )
+        self.assertEqual(_clean_items(["выдумка", "ещё выдумка"], text), [])
+        self.assertEqual(
+            _clean_items(["отчёт; выдумка; продажам"], text),
+            ["отчёт", "продажам"],
+        )
+        result = transpile(
+            text,
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "ack",
+                "must": ["выдумка", "нечто лишнее"],
+                "no": ["выдумка"],
+            },
+        )
+        self.assertTrue(result.used_model)
+        self.assertNotIn("must", result.packet.fields)
+        self.assertNotIn("no", result.packet.fields)
+
+    def test_out_digit_check_against_input_digits(self):
+        self.assertEqual(_clean_out("готово 42", "сделай отчёт"), "ack")
+        self.assertEqual(
+            _clean_out("готово 42", "сделай 42 отчёта"), "готово 42"
+        )
+        self.assertEqual(_clean_out("42 7", "сделай 42 отчёта"), "ack")
+        self.assertEqual(_clean_out("готово 4", "сделай 4 и 2"), "готово 4")
+        self.assertEqual(_clean_out("   ", "сделай отчёт"), "ack")
+        result = transpile(
+            "сделай 42 отчёта",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "готово 42",
+                "read": "neutral",
+            },
+        )
+        self.assertEqual(result.packet.fields["out"], "готово 42")
+        result = transpile(
+            "сделай 42 отчёта",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "готово 7",
+                "read": "neutral",
+            },
+        )
+        self.assertEqual(result.packet.fields["out"], "ack")
+
+    def test_read_override_at_scale_thresholds(self):
+        self.assertEqual(
+            _resolve_read("neutral", self._analysis(ang=60)), "angry"
+        )
+        self.assertEqual(
+            _resolve_read("unclear", self._analysis(ang=60)), "angry"
+        )
+        self.assertEqual(
+            _resolve_read("neutral", self._analysis(ang=59)), "neutral"
+        )
+        self.assertEqual(
+            _resolve_read("neutral", self._analysis(urg=60)), "hurry"
+        )
+        self.assertEqual(
+            _resolve_read("neutral", self._analysis(sat=60)), "praise"
+        )
+        self.assertEqual(
+            _resolve_read("neutral", self._analysis(sat=59)), "neutral"
+        )
+        prof = Analysis(
+            scales={"ang": 10, "irr": 0, "sat": 0, "frz": 0, "urg": 0},
+            signals=["prof"],
+            quote="",
+            prof=True,
+        )
+        self.assertEqual(_resolve_read("neutral", prof), "angry")
+        self.assertEqual(_resolve_read("", self._analysis(urg=60)), "hurry")
+        self.assertEqual(
+            _resolve_read("smug", self._analysis(sat=60)), "praise"
+        )
+        self.assertEqual(
+            _resolve_read("sarcasm", self._analysis(ang=100)), "sarcasm"
+        )
+        self.assertEqual(
+            _resolve_read("praise", self._analysis(ang=100)), "praise"
+        )
+        self.assertEqual(_resolve_read("unclear", self._analysis()), "unclear")
+
+    def test_read_override_through_transpile_and_resolve_tone(self):
+        cases = (
+            (
+                "Блядь сделай отчёт",
+                "сделай отчёт",
+                "neutral",
+                "angry",
+                "calm,action_first",
+            ),
+            (
+                "СРОЧНО!!! всё сломалось",
+                "сломалось срочно",
+                "neutral",
+                "hurry",
+                "no_fluff,action_first",
+            ),
+            (
+                "о, молодец, то что надо, спассибо",
+                "молодец спассибо",
+                "neutral",
+                "praise",
+                "warm",
+            ),
+        )
+        for text, goal, model_read, expected_read, expected_tone in cases:
+            with self.subTest(text=text):
+                result = transpile(
+                    text,
+                    meaning_fn=lambda t, g=goal, r=model_read: {
+                        "goal": g,
+                        "out": "ack",
+                        "read": r,
+                    },
+                )
+                self.assertEqual(result.packet.fields["read"], expected_read)
+                self.assertEqual(result.packet.fields["tone"], expected_tone)
+        analysis = self._analysis(ang=87)
+        self.assertEqual(
+            _resolve_read_tone("neutral", "", analysis),
+            ("angry", "calm,action_first"),
+        )
+        self.assertEqual(
+            _resolve_read_tone("neutral", "no_fluff", analysis),
+            ("angry", "no_fluff"),
+        )
+
+    def test_tone_whitelist_filters_unknown_and_dedupes(self):
+        self.assertEqual(
+            _clean_tone("angry, no_fluff, calm, no_fluff, warm"),
+            "no_fluff,calm,warm",
+        )
+        self.assertEqual(
+            _clean_tone("HURRY, action_first, warm"),
+            "hurry,action_first,warm",
+        )
+        self.assertEqual(_clean_tone("angry,dry,unknown"), "")
+        self.assertEqual(_clean_tone("angry"), "")
+        self.assertLessEqual(len(_clean_tone("warm," * 1000)), 60)
+        result = transpile(
+            "сделай отчёт",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "ack",
+                "read": "hurry",
+                "tone": "angry,calm,calm",
+            },
+        )
+        self.assertEqual(result.packet.fields["tone"], "calm")
+        result = transpile(
+            "сделай отчёт",
+            meaning_fn=lambda t: {
+                "goal": "сделай отчёт",
+                "out": "ack",
+                "read": "hurry",
+                "tone": "angry",
+            },
+        )
+        self.assertEqual(result.packet.fields["read"], "hurry")
+        self.assertEqual(
+            result.packet.fields["tone"], "no_fluff,action_first"
+        )
+
+    def test_meaning_from_model_read_override_uses_analysis(self):
+        inner = {
+            "goal": "доделай",
+            "out": "наконец",
+            "read": "neutral",
+            "tone": "angry",
+        }
+        with mock.patch(
+            "urllib.request.urlopen", return_value=chat_response(inner)
+        ):
+            meaning = meaning_from_model(self.ANGRY_TEXT)
+        self.assertEqual(meaning.read, "angry")
+        self.assertEqual(meaning.goal, "доделай")
+        self.assertEqual(meaning.out, "наконец")
+        self.assertEqual(meaning.tone, "")
 
 
 class TestOllamaLive(unittest.TestCase):

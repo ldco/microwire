@@ -30,12 +30,15 @@ from .types import OPERATORS, WireHeader, WirePacket
 TEXT_LIMIT = 2000
 QUOTE_LIMIT = 240
 GOAL_LIMIT = 120
-OUT_LIMIT = 120
+OUT_LIMIT = 60
+ITEM_LIMIT = 60
 READ_LIMIT = 100
 TONE_LIMIT = 60
 
 # Closed vocabulary for ``read:`` (SPEC §10.2).
 READ_VOCAB = ("neutral", "praise", "sarcasm", "angry", "hurry", "unclear")
+# Closed vocabulary for ``tone:`` directives (SPEC §10.2).
+TONE_ALLOWED = ("calm", "action_first", "no_fluff", "warm", "hurry")
 
 SYSTEM_PROMPT = (
     "Ты транспилятор сообщений в Microwire. Верни ТОЛЬКО один JSON-объект, "
@@ -47,12 +50,13 @@ SYSTEM_PROMPT = (
     "не переводи). "
     "goal — что человек хочет, короткая императивная фраза, 2–6 слов "
     "(принимается 1–10, ≤120 символов); "
-    "out — что вернуть, коротко (≤120 символов); "
-    "must — массив до 3 обязательных ограничений; "
-    "no — массив до 3 запретов; "
+    "out — что вернуть, коротко (≤60 символов, без новых цифр); "
+    "must — массив до 3 обязательных ограничений (слова из текста, ≤60 символов); "
+    "no — массив до 3 запретов (слова из текста, ≤60 символов); "
     "read и tone — латиница; "
     "read — одно слово из neutral|praise|sarcasm|angry|hurry|unclear; "
-    "tone — директивы тона через запятую из [a-z_] (например no_fluff,action_first). "
+    "tone — директивы тона через запятую из "
+    "calm,action_first,no_fluff,warm,hurry (например no_fluff,action_first). "
     "Не выдумывай слова, которых нет в тексте. "
     "Числа не считать. Не придумывай данные. Пояснений не добавлять."
 )
@@ -385,33 +389,16 @@ def analyze(text: str) -> Analysis:
 # ---------------------------------------------------------------------------
 
 
-def _clean_list(value: Any, limit: int = 3) -> List[str]:
-    if isinstance(value, str):
-        items: List[Any] = [value]
-    elif isinstance(value, (list, tuple)):
-        items = list(value)
-    else:
-        return []
-    cleaned: List[str] = []
-    for item in items:
-        if not isinstance(item, str):
-            continue
-        text = " ".join(item.split())
-        if text:
-            cleaned.append(text)
-        if len(cleaned) >= limit:
-            break
-    return cleaned
-
-
 def _clean_read(value: Any) -> str:
     """Return a valid ``read:`` value, or "" when missing/invalid.
 
-    An empty result means "derive from scales": the transpiler always emits a
-    non-empty ``read:`` (SPEC §10.2).
+    Profanity is masked before validation so a raw profane token can never
+    survive even if it somehow matched the vocabulary. An empty result means
+    "derive from scales": the transpiler always emits a non-empty ``read:``
+    (SPEC §10.2).
     """
 
-    raw = _collapse(value).lower()
+    raw = _mask_profanity(_collapse(value)).lower()
     if not raw:
         return ""
     raw = raw[:READ_LIMIT]
@@ -430,6 +417,29 @@ def _derive_read(analysis: Analysis) -> str:
     return "neutral"
 
 
+def _resolve_read(read: str, analysis: Analysis) -> str:
+    """Resolve ``read:`` with a deterministic consistency override.
+
+    A missing/invalid model value is derived from the scales. A valid
+    non-neutral/non-unclear value (e.g. ``sarcasm``) is preserved. A model
+    ``neutral``/``unclear`` is overridden when the deterministic scales give
+    clear evidence: anger/profanity -> ``angry``, urgency -> ``hurry``,
+    satisfaction -> ``praise``; otherwise the model value stands (SPEC §10.2).
+    """
+
+    if read not in READ_VOCAB:
+        return _derive_read(analysis)
+    if read not in ("neutral", "unclear"):
+        return read
+    if analysis.prof or analysis.scales.get("ang", 0) >= 60:
+        return "angry"
+    if analysis.scales.get("urg", 0) >= 60:
+        return "hurry"
+    if analysis.scales.get("sat", 0) >= 60:
+        return "praise"
+    return read
+
+
 def _derive_tone(read: str) -> str:
     """Deterministic ``tone:`` fallback from ``read:`` (SPEC §10.2)."""
 
@@ -441,17 +451,23 @@ def _resolve_read_tone(
 ) -> "tuple[str, str]":
     """Keep a valid model read/tone; derive what is missing (SPEC §10.2)."""
 
-    resolved_read = read if read in READ_VOCAB else _derive_read(analysis)
+    resolved_read = _resolve_read(read, analysis)
     resolved_tone = tone or _derive_tone(resolved_read)
     return resolved_read, resolved_tone
 
 
 def _clean_tone(value: Any) -> str:
-    raw = _collapse(value).lower()
+    """Filter model tone directives to the closed vocabulary (SPEC §10.2)."""
+
+    raw = _mask_profanity(_collapse(value)).lower()
     cleaned = re.sub(r"[^a-z_,]", "", raw)
-    cleaned = re.sub(r",{2,}", ",", cleaned).strip(",")
-    cleaned = cleaned[:TONE_LIMIT].strip(",")
-    return cleaned
+    tokens: List[str] = []
+    seen = set()
+    for token in cleaned.split(","):
+        if token in TONE_ALLOWED and token not in seen:
+            seen.add(token)
+            tokens.append(token)
+    return ",".join(tokens)[:TONE_LIMIT].strip(",")
 
 
 def _content_words(text: str) -> "set[str]":
@@ -470,7 +486,62 @@ def _shares_content_word(goal: str, text: str) -> bool:
     return bool(_content_words(goal) & _content_words(text))
 
 
-def _clean_meaning(raw: Any, text: str) -> Optional[Dict[str, Any]]:
+def _clean_items(value: Any, text: str, limit: int = 3) -> List[str]:
+    """Sanitize ``must``/``no`` items: mask, cap, ground in the input.
+
+    Each item is collapsed to one line, profanity-masked, cut at a word
+    boundary to ITEM_LIMIT and kept only when it shares a content word with
+    the input text. Semicolons inside one model item are split first so a
+    packed string cannot inject extra entries or bypass the item cap; items
+    that fail grounding are dropped, and an all-junk list stays empty (SPEC
+    §10.2).
+    """
+
+    if isinstance(value, str):
+        raw_items: List[Any] = [value]
+    elif isinstance(value, (list, tuple)):
+        raw_items = list(value)
+    else:
+        return []
+    cleaned: List[str] = []
+    for raw_item in raw_items:
+        if not isinstance(raw_item, str):
+            continue
+        for part in re.split(r";+", raw_item):
+            item = _truncate_at_space(
+                _mask_profanity(_collapse(part)), ITEM_LIMIT
+            )
+            if not item:
+                continue
+            if not _shares_content_word(item, text):
+                continue
+            cleaned.append(item)
+            if len(cleaned) >= limit:
+                return cleaned
+    return cleaned
+
+
+def _clean_out(value: Any, text: str) -> str:
+    """Sanitize model ``out``: mask profanity, ban invented digits, ≤60 chars.
+
+    ``out`` must not introduce a digit absent from the input (a 0.5B model
+    loves inventing numbers); any such value, or an empty one, becomes
+    ``"ack"``. Otherwise it is truncated at a word boundary to OUT_LIMIT.
+    """
+
+    out = _mask_profanity(_collapse(value))
+    if not out:
+        return "ack"
+    out_digits = {ch for ch in out if ch.isdigit()}
+    text_digits = {ch for ch in text if ch.isdigit()}
+    if out_digits - text_digits:
+        return "ack"
+    return _truncate_at_space(out, OUT_LIMIT) or "ack"
+
+
+def _clean_meaning(
+    raw: Any, text: str, analysis: Optional[Analysis] = None
+) -> Optional[Dict[str, Any]]:
     """Validate and post-process a model meaning dict; None means fallback.
 
     A model meaning is accepted only when ``goal`` is non-empty, contains at
@@ -479,14 +550,24 @@ def _clean_meaning(raw: Any, text: str) -> Optional[Dict[str, Any]]:
     with the human input: a 0.5B model occasionally answers with an unrelated
     word (e.g. «контроль»), and a translated or invented goal must not reach
     the packet (SPEC §10.2).
+
+    Every model-provided field is sanitized: profanity is masked everywhere,
+    ``out`` is capped and digit-checked, ``must``/``no`` items are capped and
+    grounded, ``read`` gets the scale consistency override and ``tone`` is
+    filtered to the closed directive vocabulary.
     """
 
     if not isinstance(raw, dict):
         return None
+    if analysis is None:
+        analysis = analyze(_normalize_text(text))
     raw_goal = _collapse(raw.get("goal"))
     if not raw_goal:
         return None
-    goal = _truncate_at_space(raw_goal, GOAL_LIMIT)
+    # Never emit raw profanity in the goal, and mask before grounding so an
+    # echoed profane word cannot ground a junk goal.
+    goal = _mask_profanity(raw_goal)
+    goal = _truncate_at_space(goal, GOAL_LIMIT)
     # Require at least one letter and count only letter-bearing tokens, so
     # punctuation-only output ('...', '!!!', '—') is rejected (SPEC §10.2).
     if not _WORD_RE.search(goal):
@@ -499,15 +580,12 @@ def _clean_meaning(raw: Any, text: str) -> Optional[Dict[str, Any]]:
     # hallucinated one does not (SPEC §10.2).
     if not _shares_content_word(goal, text):
         return None
-    # Never emit raw profanity in the goal, even if the model echoed it.
-    goal = _mask_profanity(goal)
-    out = _truncate_at_space(_collapse(raw.get("out")), OUT_LIMIT) or "ack"
     return {
         "goal": goal,
-        "out": out,
-        "must": _clean_list(raw.get("must"), 3),
-        "no": _clean_list(raw.get("no"), 3),
-        "read": _clean_read(raw.get("read")),
+        "out": _clean_out(raw.get("out"), text),
+        "must": _clean_items(raw.get("must"), text, 3),
+        "no": _clean_items(raw.get("no"), text, 3),
+        "read": _resolve_read(_clean_read(raw.get("read")), analysis),
         "tone": _clean_tone(raw.get("tone")),
     }
 
@@ -782,7 +860,7 @@ def transpile(
                 normalized, host=host, model=model, timeout=timeout
             )
         if raw_dict is not None:
-            cleaned = _clean_meaning(raw_dict, normalized)
+            cleaned = _clean_meaning(raw_dict, normalized, analysis)
 
     if cleaned is not None:
         used_model = True
