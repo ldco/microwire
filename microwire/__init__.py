@@ -3,7 +3,9 @@
 Public API:
     parse, serialize, AgentProfile, Refs, choose_mode, apply_policy,
     analyze, meaning_from_model, transpile, ThreadLedger,
-    profile_to_packet, profile_from_packet.
+    profile_to_packet, profile_from_packet, humanize,
+    TEST_PREFIXES, is_test_message, strip_prefix, incoming,
+    packet_to_agent_prompt.
 """
 
 from __future__ import annotations
@@ -43,6 +45,14 @@ from .transpile import (
     meaning_from_model,
     transpile,
 )
+from .humanize import humanize
+from .harness import (
+    TEST_PREFIXES,
+    incoming,
+    is_test_message,
+    packet_to_agent_prompt,
+    strip_prefix,
+)
 
 __version__ = "0.1.0"
 
@@ -63,6 +73,7 @@ __all__ = [
     "Refs",
     "ResolvedRef",
     "TERMINAL_OPS",
+    "TEST_PREFIXES",
     "ThreadLedger",
     "TranspileResult",
     "WireHeader",
@@ -72,10 +83,15 @@ __all__ = [
     "apply_policy",
     "choose_mode",
     "format_issue",
+    "humanize",
+    "incoming",
+    "is_test_message",
     "meaning_from_model",
+    "packet_to_agent_prompt",
     "parse",
     "profile_from_packet",
     "profile_to_packet",
     "serialize",
+    "strip_prefix",
     "transpile",
 ]

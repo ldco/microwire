@@ -187,6 +187,22 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
     --from u --to hermes --id t88 --no-model -
 ```
 
+### Reverse (`m>h`) and the Hermes harness
+
+`python3 -m microwire m2h FILE.mw` (alias `untranspile`) renders a packet as a
+compact Russian line for a human: for `h>m` it is the `goal` plus a `read`/`tone`
+hint, e.g. `(тон: злой; ответ: спокойно, по делу) Доделай уже наконец`; other
+packets become `Задача #t14.1 от orch к sub:auth, приоритет 1, режим min:
+<goal>; вернуть: <out>; нельзя: <no>` with `@tbl` tables as comma-separated
+rows. Raw human profanity is never reproduced.
+
+`microwire/harness.py` is the Hermes harness adapter: it recognizes the chat
+test prefixes `#мв` / `#mw` (`TEST_PREFIXES`, `is_test_message`,
+`strip_prefix`; leading whitespace ok, case-insensitive), `incoming()` turns a
+prefixed message into an offline `h>m` packet (or uses a supplied `meaning_fn`
+hook), and `packet_to_agent_prompt()` builds a compact agent instruction from a
+packet (`goal` + humanized tone hint).
+
 ### Wire format in short
 
 - **Header** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode> [dir]` (`<>` for
@@ -208,8 +224,8 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
 ### Python engine
 
 The `microwire/` package has no dependencies beyond Python 3.9+ stdlib: parser
-with fallback, serializer, mode policy, reference resolver, h>m transpiler
-and a CLI.
+with fallback, serializer, mode policy, reference resolver, h>m transpiler,
+m>h humanizer (`humanize.py`), Hermes harness adapter (`harness.py`) and a CLI.
 
 ```bash
 git clone https://github.com/ldco/microwire.git
@@ -217,7 +233,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # validate packets, exit 0 = ok
 python3 -m microwire fmt examples/TASK.mw           # normalize via the serializer
-python3 -m unittest discover -s tests -v            # 159 tests
+python3 -m unittest discover -s tests -v            # 225 tests
 ```
 
 Library use:
@@ -239,9 +255,10 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 SPEC.md                 protocol canon, v1.1
 docs/TZ-engine.md       engine brief (what the implementation must do)
 docs/TZ-transpiler.md   transpiler brief (h>m algorithm, prompt, CLI, tests)
-microwire/              Python engine: types, parser, serializer, policy, refs, transpile, cli
+microwire/              Python engine: types, parser, serializer, policy, refs, transpile, humanize, harness, cli
+tools/bench_tokens.py   token benchmark from docs/BENCH.md (S1-S7)
 examples/*.mw           one valid packet per operator; TASK_H2M.mw — h>m packet
-tests/                  unittest suite (round-trip, dirty output, refs, policy, cli, direction modes, transpiler)
+tests/                  unittest suite (round-trip, dirty output, refs, policy, cli, direction modes, transpiler, humanize, harness, bench)
 logo_readme.svg         README banner
 ```
 
@@ -428,6 +445,22 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
     --from u --to hermes --id t88 --no-model -
 ```
 
+### Обратный `m>h` и харнесс Hermes
+
+`python3 -m microwire m2h FILE.mw` (алиас `untranspile`) выводит пакет
+компактной русской строкой: для `h>m` это `goal` и подсказка `read`/`tone`,
+например `(тон: злой; ответ: спокойно, по делу) Доделай уже наконец`; для
+остальных пакетов — `Задача #t14.1 от orch к sub:auth, приоритет 1, режим min:
+<goal>; вернуть: <out>; нельзя: <no>`, таблицы `@tbl` — строками через
+запятую. Сырой мат человека не воспроизводится.
+
+`microwire/harness.py` — адаптер харнесса Hermes: распознаёт тест-префиксы чата
+`#мв` / `#mw` (`TEST_PREFIXES`, `is_test_message`, `strip_prefix`; пробелы в
+начале ок, регистр не важен), `incoming()` превращает сообщение с префиксом в
+офлайн-пакет `h>m` (или использует переданный хук `meaning_fn`), а
+`packet_to_agent_prompt()` собирает компактную инструкцию агенту из пакета
+(`goal` + очеловеченная подсказка тона).
+
 ### Формат коротко
 
 - **Заголовок** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode> [dir]` (`<>` — пир-ту-пир).
@@ -450,8 +483,8 @@ echo "СРОЧНО!!! всё сломалось" | python3 -m microwire transpil
 ### Движок на Python
 
 Пакет `microwire/` без зависимостей, только стандартная библиотека Python 3.9+:
-парсер с fallback, сериализатор, политика режимов, резолвер ссылок, транспилятор h>m
-и CLI.
+парсер с fallback, сериализатор, политика режимов, резолвер ссылок, транспилятор h>m,
+очеловечивание m>h (`humanize.py`), адаптер харнесса Hermes (`harness.py`) и CLI.
 
 ```bash
 git clone https://github.com/ldco/microwire.git
@@ -459,7 +492,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # проверка пакетов, exit 0 = ок
 python3 -m microwire fmt examples/TASK.mw           # нормализация сериализатором
-python3 -m unittest discover -s tests -v            # 159 тестов
+python3 -m unittest discover -s tests -v            # 225 тестов
 ```
 
 Как библиотека:
@@ -481,9 +514,10 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 SPEC.md                 канон протокола, v1.1
 docs/TZ-engine.md       ТЗ движка (что обязан делать)
 docs/TZ-transpiler.md   ТЗ транспилятора h>m (алгоритм, промпт, CLI, тесты)
-microwire/              движок: types, parser, serializer, policy, refs, transpile, cli
+microwire/              движок: types, parser, serializer, policy, refs, transpile, humanize, harness, cli
+tools/bench_tokens.py   замер токенов из docs/BENCH.md (S1-S7)
 examples/*.mw           по валидному пакету на оператор; TASK_H2M.mw — пакет h>m
-tests/                  тесты unittest (round-trip, мусорный вывод, ссылки, политика, cli, направления, транспилятор)
+tests/                  тесты unittest (round-trip, мусорный вывод, ссылки, политика, cli, направления, транспилятор, humanize, harness, bench)
 logo_readme.svg         баннер README
 ```
 

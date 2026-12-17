@@ -6,6 +6,7 @@ Commands::
     python3 -m microwire thread <file>... [--root DIR]
     python3 -m microwire fmt <file>
     python3 -m microwire transpile --from u --to hermes --id t88 [options] <file|->
+    python3 -m microwire m2h <file|->          (alias: untranspile)
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .humanize import humanize
 from .parser import parse
 from .refs import Refs
 from .serializer import serialize
@@ -177,6 +179,39 @@ def _cmd_fmt(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_m2h(args: argparse.Namespace) -> int:
+    """Render a packet as human-readable Russian text (m>h untranspile)."""
+
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        try:
+            text = _read_text(args.file)
+        except OSError as exc:
+            issue = format_issue("E_IO", "cannot read file: {0}".format(exc), 1)
+            code, message, line = split_issue(issue)
+            print(
+                "{0}:{1}: {2} {3}".format(args.file, line, code, message),
+                file=sys.stderr,
+            )
+            return 1
+
+    result = parse(text)
+    if not result.ok or result.packet is None:
+        for issue in result.errors:
+            code, message, line = split_issue(issue)
+            print(
+                "{0}:{1}: {2} {3}".format(args.file, line, code, message),
+                file=sys.stderr,
+            )
+        return 1
+    output = humanize(result.packet)
+    if output and not output.endswith("\n"):
+        output += "\n"
+    sys.stdout.write(output)
+    return 0
+
+
 def _cmd_transpile(args: argparse.Namespace) -> int:
     if args.file == "-":
         text = sys.stdin.read()
@@ -247,6 +282,14 @@ def build_parser() -> argparse.ArgumentParser:
     fmt = subparsers.add_parser("fmt", help="normalize a packet via the serializer")
     fmt.add_argument("file", help="packet file to normalize")
     fmt.set_defaults(func=_cmd_fmt)
+
+    m2h = subparsers.add_parser(
+        "m2h",
+        aliases=["untranspile"],
+        help="render a packet as human-readable text (m>h untranspile)",
+    )
+    m2h.add_argument("file", help="packet file to render, or - to read stdin")
+    m2h.set_defaults(func=_cmd_m2h)
 
     transpile_cmd = subparsers.add_parser(
         "transpile", help="transpile human text into a h>m Microwire packet"
