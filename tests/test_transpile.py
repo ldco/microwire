@@ -362,7 +362,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
             meaning_fn=lambda t: {
                 "goal": "молодец",
                 "out": "o",
-                "must": ["молодец"],
+                "must": ["спассибо"],
                 "no": ["надо"],
                 "read": "praise",
                 "tone": "warm",
@@ -390,7 +390,7 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
             meaning_fn=lambda t: {
                 "goal": "молодец",
                 "out": "o",
-                "must": ["молодец"],
+                "must": ["спассибо"],
                 "no": ["надо"],
                 "read": "praise",
                 "tone": "warm",
@@ -443,9 +443,9 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
 
     def test_must_no_cleanup_and_limits(self):
         result = transpile(
-            "привет",
+            "сделай привет",
             meaning_fn=lambda t: {
-                "goal": "привет",
+                "goal": "сделай отчёт",
                 "out": "o",
                 "must": [" привет\n мир ", "привет", "привет", "привет"],
                 "no": [" привет ", 5, "привет"],
@@ -767,8 +767,8 @@ class TestModelClient(unittest.TestCase):
         inner = {
             "goal": "привет",
             "out": "o",
-            "must": ["привет"],
-            "no": ["привет"],
+            "must": ["привет мир"],
+            "no": ["привет мир"],
             "read": "praise",
             "tone": "warm",
         }
@@ -779,8 +779,8 @@ class TestModelClient(unittest.TestCase):
         self.assertIsInstance(meaning, Meaning)
         self.assertEqual(meaning.goal, "привет")
         self.assertEqual(meaning.out, "o")
-        self.assertEqual(meaning.must, ["привет"])
-        self.assertEqual(meaning.no, ["привет"])
+        self.assertEqual(meaning.must, ["привет мир"])
+        self.assertEqual(meaning.no, ["привет мир"])
         self.assertEqual(meaning.read, "praise")
         self.assertEqual(meaning.tone, "warm")
 
@@ -1461,7 +1461,7 @@ class TestMeaningFieldSanitization(unittest.TestCase):
             "сделай отчёт по продажам",
             meaning_fn=lambda t: {
                 "goal": "сделай отчёт",
-                "out": "fuck отчёт",
+                "out": "fuck отчёт готов",
                 "must": ["shit отчёт"],
                 "no": ["fuck продажам"],
                 "read": "angry",
@@ -1470,7 +1470,7 @@ class TestMeaningFieldSanitization(unittest.TestCase):
         )
         self.assertTrue(result.used_model)
         fields = result.packet.fields
-        self.assertEqual(fields["out"], "f*** отчёт")
+        self.assertEqual(fields["out"], "f*** отчёт готов")
         self.assertEqual(fields["must"], "s*** отчёт")
         self.assertEqual(fields["no"], "f*** продажам")
         self.assertEqual(fields["tone"], "no_fluff")
@@ -1513,7 +1513,9 @@ class TestMeaningFieldSanitization(unittest.TestCase):
         result = transpile(
             text,
             meaning_fn=lambda t: {
-                "goal": "слово сделай",
+                # Goal has no content word from long_text, so the truncated
+                # out is not a goal copy; must/no stay grounded in text.
+                "goal": "сделай отчёт",
                 "out": long_text,
                 "must": [long_text],
                 "no": [long_text],
@@ -1713,6 +1715,136 @@ class TestMeaningFieldSanitization(unittest.TestCase):
         self.assertEqual(meaning.goal, "доделай")
         self.assertEqual(meaning.out, "наконец")
         self.assertEqual(meaning.tone, "")
+
+
+class TestOutGuardAndWordBoundary(unittest.TestCase):
+    """0.5B weakness: out copies of goal become ack; truncation keeps words."""
+
+    def test_live_observed_mid_phrase_out_copy_becomes_ack(self):
+        raw = (
+            "Продолжай, доделай весь роадиап, не останавливаться "
+            "не спрашивай больше разрешения"
+        )
+        out = "продолжай, доделай весь роадиап, не останавливаться не"
+        result = transpile(
+            raw,
+            meaning_fn=lambda t: {
+                "goal": raw,
+                "out": out,
+                "read": "neutral",
+            },
+        )
+        self.assertTrue(result.used_model)
+        fields = result.packet.fields
+        self.assertEqual(fields["goal"], raw)
+        self.assertEqual(fields["out"], "ack")
+        self.assertNotEqual(fields["out"], fields["goal"])
+        self.assertIsNone(PROF_CHECK_RE.search(result.text))
+        self.assertTrue(parse(result.text).ok, parse(result.text).errors)
+
+    def test_out_exact_or_normalized_goal_copy_becomes_ack(self):
+        raw = "сделай отчёт по продажам"
+        for out in (
+            "сделай отчёт по продажам",
+            "СДЕЛАЙ, ОТЧЁТ по продажам!",
+            "сделай   отчёт — по продажам",
+        ):
+            with self.subTest(out=out):
+                result = transpile(
+                    raw, meaning_fn=lambda t, o=out: {"goal": raw, "out": o}
+                )
+                self.assertTrue(result.used_model)
+                self.assertEqual(result.packet.fields["out"], "ack")
+        self.assertEqual(_clean_out("сделай отчёт по продажам", raw, raw), "ack")
+        result = transpile(
+            "Доделай задачу",
+            meaning_fn=lambda t: {
+                "goal": "«ДОДЕЛАЙ» задачу!",
+                "out": "доделай задачу",
+            },
+        )
+        self.assertEqual(result.packet.fields["out"], "ack")
+
+    def test_out_reusing_goal_content_words_becomes_ack_own_word_stays(self):
+        text = "сделай отчёт по продажам"
+        goal = "сделай отчёт по продажам"
+        self.assertEqual(_clean_out("сделай отчёт", text, goal), "ack")
+        self.assertEqual(_clean_out("отчёт продажам", text, goal), "ack")
+        self.assertEqual(
+            _clean_out("сделай отчёт файлом", text, goal),
+            "сделай отчёт файлом",
+        )
+        self.assertEqual(
+            _clean_out("fuck отчёт", text, goal), "ack"
+        )
+        result = transpile(
+            text,
+            meaning_fn=lambda t: {"goal": goal, "out": "сделай отчёт"},
+        )
+        self.assertEqual(result.packet.fields["out"], "ack")
+        result = transpile(
+            text,
+            meaning_fn=lambda t: {"goal": goal, "out": "сделай отчёт файлом"},
+        )
+        self.assertEqual(result.packet.fields["out"], "сделай отчёт файлом")
+
+    def test_out_goal_without_content_words_is_conservative(self):
+        self.assertEqual(_clean_out("ок", "ок", "ок"), "ack")
+        self.assertEqual(_clean_out("да", "ок и да", "ок"), "да")
+
+    def test_long_out_truncates_at_word_boundary_without_broken_words(self):
+        words = [
+            "aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff", "gggg",
+            "hhhh", "iiii", "jjjj", "kkkk", "llll", "mmmm",
+        ]
+        long_text = " ".join(words)
+        expected = " ".join(words[:12])
+        out = _clean_out(long_text, "сделай отчёт", "сделай отчёт")
+        self.assertEqual(out, expected)
+        self.assertLessEqual(len(out), 60)
+        self.assertEqual(long_text[len(out)], " ")
+        for word in out.split():
+            self.assertIn(word, words)
+        result = transpile(
+            "сделай отчёт",
+            meaning_fn=lambda t: {"goal": "сделай отчёт", "out": long_text},
+        )
+        fields = result.packet.fields
+        self.assertEqual(fields["out"], expected)
+        self.assertLessEqual(len(fields["out"]), 60)
+        self.assertEqual(long_text[len(fields["out"])], " ")
+
+    def test_oversized_single_token_is_dropped_not_broken(self):
+        token = "а" * 70
+        self.assertEqual(_clean_out(token, token, "сделай отчёт"), "ack")
+        self.assertEqual(_clean_items([token], token, goal="другое"), [])
+
+    def test_must_no_item_equal_to_goal_is_dropped(self):
+        text = "доделай задачу"
+        self.assertEqual(
+            _clean_items(["доделай"], text, goal="доделай"), []
+        )
+        self.assertEqual(
+            _clean_items(["ДОДЕЛАЙ!"], text, goal="доделай"), []
+        )
+        self.assertEqual(
+            _clean_items(["доделай задачу"], text, goal="доделай"),
+            ["доделай задачу"],
+        )
+        result = transpile(
+            text,
+            meaning_fn=lambda t: {
+                "goal": "доделай",
+                "out": "ack",
+                "must": ["доделай"],
+                "no": ["доделай"],
+            },
+        )
+        self.assertTrue(result.used_model)
+        fields = result.packet.fields
+        self.assertEqual(fields["goal"], "доделай")
+        self.assertNotIn("must", fields)
+        self.assertNotIn("no", fields)
 
 
 class TestOllamaLive(unittest.TestCase):

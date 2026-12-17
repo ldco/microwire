@@ -103,7 +103,7 @@ class TestIncoming(unittest.TestCase):
             return {
                 "goal": "сделай отчёт",
                 "out": "report",
-                "must": ["сделай отчёт"],
+                "must": ["отчёт срочно"],
                 "no": [],
                 "read": "hurry",
                 "tone": "hurry",
@@ -119,7 +119,7 @@ class TestIncoming(unittest.TestCase):
         self.assertEqual(calls, ["сделай отчёт"])
         self.assertEqual(packet.fields.get("goal"), "сделай отчёт")
         self.assertEqual(packet.fields.get("out"), "report")
-        self.assertEqual(packet.fields.get("must"), "сделай отчёт")
+        self.assertEqual(packet.fields.get("must"), "отчёт срочно")
         self.assertEqual(packet.fields.get("read"), "hurry")
         self.assertEqual(packet.fields.get("tone"), "hurry")
 

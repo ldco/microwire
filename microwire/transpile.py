@@ -244,14 +244,21 @@ def _normalize_text(text: Any) -> str:
     return text[:TEXT_LIMIT]
 
 
-def _truncate_at_space(text: str, limit: int) -> str:
-    """Cut ``text`` to at most ``limit`` chars, preferring a word boundary."""
+def _truncate_at_space(
+    text: str, limit: int, *, whole_words: bool = False
+) -> str:
+    """Cut ``text`` to at most ``limit`` chars, preferring a word boundary.
+
+    With ``whole_words=True`` a single token longer than ``limit`` yields an
+    empty string instead of a mid-word cut: ``out``/``must``/``no`` must never
+    emit half a word. Other callers (debug ``quote:``) keep the hard cap.
+    """
 
     if len(text) <= limit:
         return text
     cut = text.rfind(" ", 0, limit + 1)
     if cut <= 0:
-        return text[:limit]
+        return "" if whole_words else text[:limit]
     return text[:cut].rstrip()
 
 
@@ -480,21 +487,55 @@ def _content_words(text: str) -> "set[str]":
     }
 
 
+def _compare_key(text: str) -> str:
+    """Case- and punctuation-insensitive key for goal-copy comparisons."""
+
+    return " ".join(re.findall(r"[^\W_]+", text.lower(), re.UNICODE))
+
+
+def _is_goal_copy(out: str, goal: str) -> bool:
+    """True when ``out`` is a copy or rephrase of ``goal``.
+
+    Exact normalized equality triggers the guard. Otherwise ``out`` triggers
+    when at least 60% of its content words come from ``goal`` and it adds no
+    content word of its own — a 0.5B model's typical "out = goal" or truncated
+    goal echo. With no content words in the goal only exact equality counts.
+    """
+
+    goal_key = _compare_key(goal)
+    if not goal_key:
+        return False
+    if _compare_key(out) == goal_key:
+        return True
+    goal_words = _content_words(goal)
+    out_words = _content_words(out)
+    if not goal_words or not out_words:
+        return False
+    shared = out_words & goal_words
+    return (
+        len(shared) * 5 >= len(out_words) * 3
+        and not (out_words - goal_words)
+    )
+
+
 def _shares_content_word(goal: str, text: str) -> bool:
     """True when ``goal`` and ``text`` share at least one content word."""
 
     return bool(_content_words(goal) & _content_words(text))
 
 
-def _clean_items(value: Any, text: str, limit: int = 3) -> List[str]:
+def _clean_items(
+    value: Any, text: str, limit: int = 3, goal: str = ""
+) -> List[str]:
     """Sanitize ``must``/``no`` items: mask, cap, ground in the input.
 
     Each item is collapsed to one line, profanity-masked, cut at a word
     boundary to ITEM_LIMIT and kept only when it shares a content word with
-    the input text. Semicolons inside one model item are split first so a
-    packed string cannot inject extra entries or bypass the item cap; items
-    that fail grounding are dropped, and an all-junk list stays empty (SPEC
-    §10.2).
+    the input text and is not just the goal echoed back (observed ``no:
+    доделай`` when the goal is ``доделай``). Semicolons inside one model item
+    are split first so a packed string cannot inject extra entries or bypass
+    the item cap; items that fail grounding are dropped, and an all-junk list
+    stays empty (SPEC §10.2).
     """
 
     if isinstance(value, str):
@@ -503,15 +544,20 @@ def _clean_items(value: Any, text: str, limit: int = 3) -> List[str]:
         raw_items = list(value)
     else:
         return []
+    goal_key = _compare_key(goal)
     cleaned: List[str] = []
     for raw_item in raw_items:
         if not isinstance(raw_item, str):
             continue
         for part in re.split(r";+", raw_item):
             item = _truncate_at_space(
-                _mask_profanity(_collapse(part)), ITEM_LIMIT
+                _mask_profanity(_collapse(part)),
+                ITEM_LIMIT,
+                whole_words=True,
             )
             if not item:
+                continue
+            if goal_key and _compare_key(item) == goal_key:
                 continue
             if not _shares_content_word(item, text):
                 continue
@@ -521,12 +567,13 @@ def _clean_items(value: Any, text: str, limit: int = 3) -> List[str]:
     return cleaned
 
 
-def _clean_out(value: Any, text: str) -> str:
+def _clean_out(value: Any, text: str, goal: str = "") -> str:
     """Sanitize model ``out``: mask profanity, ban invented digits, ≤60 chars.
 
     ``out`` must not introduce a digit absent from the input (a 0.5B model
-    loves inventing numbers); any such value, or an empty one, becomes
-    ``"ack"``. Otherwise it is truncated at a word boundary to OUT_LIMIT.
+    loves inventing numbers); any such value, an empty one, or a copy/rephrase
+    of ``goal`` becomes ``"ack"``. Otherwise it is truncated at a word
+    boundary to OUT_LIMIT without breaking words.
     """
 
     out = _mask_profanity(_collapse(value))
@@ -536,7 +583,10 @@ def _clean_out(value: Any, text: str) -> str:
     text_digits = {ch for ch in text if ch.isdigit()}
     if out_digits - text_digits:
         return "ack"
-    return _truncate_at_space(out, OUT_LIMIT) or "ack"
+    out = _truncate_at_space(out, OUT_LIMIT, whole_words=True)
+    if not out or _is_goal_copy(out, goal):
+        return "ack"
+    return out
 
 
 def _clean_meaning(
@@ -582,9 +632,9 @@ def _clean_meaning(
         return None
     return {
         "goal": goal,
-        "out": _clean_out(raw.get("out"), text),
-        "must": _clean_items(raw.get("must"), text, 3),
-        "no": _clean_items(raw.get("no"), text, 3),
+        "out": _clean_out(raw.get("out"), text, goal),
+        "must": _clean_items(raw.get("must"), text, 3, goal),
+        "no": _clean_items(raw.get("no"), text, 3, goal),
         "read": _resolve_read(_clean_read(raw.get("read")), analysis),
         "tone": _clean_tone(raw.get("tone")),
     }
