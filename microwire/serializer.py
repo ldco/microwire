@@ -5,7 +5,14 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Dict, List, Optional, Tuple
 
-from .types import KNOWN_KEYS, AgentProfile, WireHeader, WirePacket, WireTable
+from .types import (
+    HUMAN_STATE_KEYS,
+    KNOWN_KEYS,
+    AgentProfile,
+    WireHeader,
+    WirePacket,
+    WireTable,
+)
 
 
 def serialize(
@@ -25,6 +32,13 @@ def serialize(
         packet = expand_tables(packet)
 
     lines: List[str] = [_serialize_header(packet.header, include_version)]
+
+    if packet.human:
+        ordered = [k for k in HUMAN_STATE_KEYS if k in packet.human]
+        ordered += [k for k in packet.human if k not in HUMAN_STATE_KEYS]
+        lines.append(
+            "!u[" + ",".join("{0}:{1}".format(k, packet.human[k]) for k in ordered) + "]"
+        )
 
     seen: set = set()
     for key in KNOWN_KEYS:
@@ -72,6 +86,8 @@ def _serialize_header(header: WireHeader, include_version: bool = True) -> str:
         parts.append("^{0}".format(header.priority))
     if header.mode:
         parts.append("~" + header.mode.lstrip("~"))
+    if header.dir_mode:
+        parts.append(header.dir_mode)
     return " ".join(parts)
 
 
@@ -159,4 +175,5 @@ def tuple_header(header: WireHeader) -> Tuple[str, ...]:
         header.op,
         "" if header.priority is None else str(header.priority),
         header.mode,
+        header.dir_mode,
     )

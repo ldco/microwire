@@ -9,13 +9,19 @@ from .refs import RefError, Refs, iter_refs
 from .types import (
     E_HEADER,
     E_MISSING,
+    E_MODE,
     E_REF,
     E_SIZE,
     E_TBL,
     E_TRUNC,
+    E_U,
+    HUMAN_ONLY_KEYS,
+    HUMAN_STATE_KEYS,
     KNOWN_KEYS,
     MODES,
     OPERATORS,
+    SIGNALS,
+    DIR_MODES,
     W_FALLBACK,
     W_SHIFT,
     W_TEXT,
@@ -40,6 +46,7 @@ _MODE_RE = re.compile(r"^~([a-z]+)$")
 _VERSION_RE = re.compile(r"^v(\d+)$")
 _HEADER_PREFIX_RE = re.compile(r"^@H(?:\s|$)")
 _KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):(.*)$")
+_QUOTE_MAX_CHARS = 240
 
 Line = Tuple[int, str]
 
@@ -145,7 +152,7 @@ def _parse_header(line_text: str, lineno: int, errors: List[str]) -> WireHeader:
             idx += 1
 
     rest = tokens[idx:]
-    if len(rest) != 5:
+    if len(rest) not in (5, 6):
         errors.append(
             format_issue(
                 E_HEADER,
@@ -155,7 +162,7 @@ def _parse_header(line_text: str, lineno: int, errors: List[str]) -> WireHeader:
         )
         return header
 
-    direction_tok, id_tok, op_tok, prio_tok, mode_tok = rest
+    direction_tok, id_tok, op_tok, prio_tok, mode_tok = rest[:5]
 
     direction_match = _DIRECTION_RE.match(direction_tok)
     if not direction_match:
@@ -189,6 +196,19 @@ def _parse_header(line_text: str, lineno: int, errors: List[str]) -> WireHeader:
         errors.append(format_issue(E_HEADER, "bad mode: {0}".format(mode_tok), lineno))
     else:
         header.mode = mode_match.group(1)
+
+    if len(rest) == 6:
+        dir_tok = rest[5]
+        if dir_tok not in DIR_MODES:
+            errors.append(
+                format_issue(
+                    E_MODE,
+                    "bad direction mode: {0} (expected h>m, m>h or m>m)".format(dir_tok),
+                    lineno,
+                )
+            )
+        else:
+            header.dir_mode = dir_tok
 
     return header
 
@@ -283,9 +303,18 @@ def _parse_body(
     lines: Sequence[Line],
     errors: List[str],
     warnings: List[str],
-) -> Tuple[Dict[str, str], Dict[str, str], List[WireTable], Dict[str, int], List[int]]:
+    dir_mode: str = "",
+) -> Tuple[
+    Dict[str, str],
+    Dict[str, str],
+    List[WireTable],
+    Dict[str, int],
+    List[int],
+    Dict[str, int],
+]:
     fields: Dict[str, str] = {}
     extras: Dict[str, str] = {}
+    human: Dict[str, int] = {}
     tables: List[WireTable] = []
     field_lines: Dict[str, int] = {}
     table_lines: List[int] = []
@@ -302,7 +331,7 @@ def _parse_body(
                 current_table = None
                 last_key = None
                 continue
-            if line.lstrip().startswith("@") or _KEY_RE.match(line):
+            if line.lstrip().startswith("@") or _KEY_RE.match(line) or stripped.startswith("!u"):
                 current_table = None
                 # fall through and handle this line as a normal body line
             else:
@@ -323,6 +352,47 @@ def _parse_body(
 
         if not stripped:
             last_key = None
+            continue
+
+        if stripped.startswith("!u"):
+            last_key = None
+            if dir_mode != "h>m":
+                errors.append(
+                    format_issue(E_MODE, "!u[...] allowed only with h>m", lineno)
+                )
+                continue
+            if not (stripped.startswith("!u[") and stripped.endswith("]")):
+                errors.append(format_issue(E_U, "malformed !u block", lineno))
+                continue
+            inner = stripped[3:-1].strip()
+            if not inner:
+                errors.append(format_issue(E_U, "empty !u block", lineno))
+                continue
+            broken = False
+            for part in inner.split(","):
+                part = part.strip()
+                if ":" not in part:
+                    errors.append(format_issue(E_U, "bad !u entry: {0}".format(part[:24]), lineno))
+                    broken = True
+                    break
+                scale_key, scale_val = part.split(":", 1)
+                scale_key = scale_key.strip()
+                scale_val = scale_val.strip()
+                if scale_key not in HUMAN_STATE_KEYS:
+                    errors.append(format_issue(E_U, "unknown human scale: {0}".format(scale_key[:24]), lineno))
+                    broken = True
+                    break
+                if not scale_val.isdigit() or not (0 <= int(scale_val) <= 100):
+                    errors.append(format_issue(E_U, "scale {0} must be 0..100, got {1}".format(scale_key, scale_val[:12]), lineno))
+                    broken = True
+                    break
+                if scale_key in human:
+                    errors.append(format_issue(E_U, "duplicate human scale: {0}".format(scale_key), lineno))
+                    broken = True
+                    break
+                human[scale_key] = int(scale_val)
+            if broken:
+                continue
             continue
 
         if line.lstrip().startswith("@tbl"):
@@ -396,7 +466,7 @@ def _parse_body(
             )
         )
 
-    return fields, extras, tables, field_lines, table_lines
+    return fields, extras, tables, field_lines, table_lines, human
 
 
 # ---------------------------------------------------------------------------
@@ -489,13 +559,51 @@ def parse(
     header = _parse_header(lines[header_index][1], header_line_no, errors)
     body_lines = lines[header_index + 1 :]
 
-    fields, extras, tables, field_lines, _table_lines = _parse_body(
-        body_lines, errors, warnings
+    fields, extras, tables, field_lines, _table_lines, human = _parse_body(
+        body_lines, errors, warnings, header.dir_mode
     )
 
     # Semantic requirements (SPEC §8, TZ §3.2).
     def has(key: str) -> bool:
         return bool(fields.get(key, "").strip())
+
+    # Direction-mode rules (SPEC §2.1): human-only fields require h>m.
+    if header.dir_mode != "h>m":
+        for human_key in HUMAN_ONLY_KEYS:
+            if human_key in fields:
+                errors.append(
+                    format_issue(
+                        E_MODE,
+                        "{0}: allowed only with h>m".format(human_key),
+                        field_lines.get(human_key, header_line_no),
+                    )
+                )
+    else:
+        quote_value = fields.get("quote", "").strip()
+        if not quote_value:
+            errors.append(
+                format_issue(E_MISSING, "h>m requires quote:", header_line_no)
+            )
+        elif len(quote_value) > _QUOTE_MAX_CHARS:
+            errors.append(
+                format_issue(
+                    E_U,
+                    "quote is {0} chars, max {1}".format(len(quote_value), _QUOTE_MAX_CHARS),
+                    field_lines.get("quote", header_line_no),
+                )
+            )
+        sig_value = fields.get("sig", "").strip()
+        if sig_value:
+            for sig_tok in sig_value.split(","):
+                sig_name = sig_tok.strip().lower()
+                if not sig_name or sig_name not in SIGNALS:
+                    errors.append(
+                        format_issue(
+                            E_U,
+                            "unknown signal: {0}".format(sig_tok.strip()[:24]),
+                            field_lines.get("sig", header_line_no),
+                        )
+                    )
 
     if header.op == "TASK":
         if not has("out"):
@@ -546,6 +654,7 @@ def parse(
     packet = WirePacket(
         header=header,
         fields=fields,
+        human=human,
         tables=tables,
         extras=extras,
         raw=raw,

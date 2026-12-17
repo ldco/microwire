@@ -29,10 +29,12 @@ from microwire.serializer import expand_tables
 from microwire.types import (
     E_HEADER,
     E_MISSING,
+    E_MODE,
     E_REF,
     E_SIZE,
     E_TBL,
     E_TRUNC,
+    E_U,
     W_FALLBACK,
     W_SHIFT,
     W_UNKNOWN,
@@ -767,7 +769,7 @@ class TestExamples(unittest.TestCase):
 
     def test_cli_check_examples_with_root(self):
         files = sorted(glob.glob(str(ROOT / "examples" / "*.mw")))
-        self.assertEqual(len(files), 8)
+        self.assertEqual(len(files), 9)
         proc = run_cli("check", *files, "--root", ".")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(proc.stderr, "")
@@ -898,6 +900,90 @@ class TestCLI(unittest.TestCase):
             proc2 = run_cli("check", str(path), "--allow-env", "OTHER_VAR")
             self.assertEqual(proc2.returncode, 1)
             self.assertIn("E_REF", proc2.stdout)
+
+
+
+class TestDirectionModes(unittest.TestCase):
+    H2M = (
+        "@H u->hermes #t88 TASK ^2 ~std h>m\n"
+        "!u[ang:0,irr:0,sat:92,frz:15]\n"
+        "sig: warm\n"
+        "quote: о, молодец, то что надо, спассибо\n"
+        "goal: confirm result matches expectation\n"
+        "tone: confirm_keep_direction\n"
+        "out: ack 1line\n"
+    )
+
+    def test_h2m_valid_and_scales_parsed(self):
+        r = parse(self.H2M)
+        self.assertTrue(r.ok, r.errors)
+        self.assertEqual(r.packet.header.dir_mode, "h>m")
+        self.assertEqual(
+            r.packet.human, {"ang": 0, "irr": 0, "sat": 92, "frz": 15}
+        )
+
+    def test_h2m_roundtrip(self):
+        r = parse(self.H2M)
+        out = serialize(r.packet)
+        self.assertIn(" h>m\n", out)
+        self.assertIn(" h>m\n!u[ang:0,irr:0,sat:92,frz:15]\n", out)
+        r2 = parse(out)
+        self.assertTrue(r2.ok, r2.errors)
+        self.assertEqual(r2.packet.header.dir_mode, "h>m")
+        self.assertEqual(r2.packet.human, r.packet.human)
+        self.assertEqual(r2.packet.fields.get("quote"), "о, молодец, то что надо, спассибо")
+
+    def test_h2m_requires_quote(self):
+        text = "@H u->hermes #t1 TASK ^2 ~min h>m\nout: x\n"
+        r = parse(text)
+        self.assertFalse(r.ok)
+        self.assertTrue(has_code(r.errors, E_MISSING), r.errors)
+
+    def test_human_fields_forbidden_outside_h2m(self):
+        for extra in ("quote: hi\n", "sig: warm\n", "read: angry\n", "tone: no_fluff\n", "!u[sat:5]\n"):
+            text = "@H orch->sub:a #t1 TASK ^2 ~min m>m\n" + extra + "out: x\n"
+            r = parse(text)
+            self.assertFalse(r.ok, (extra, r.errors))
+            self.assertTrue(has_code(r.errors, E_MODE), (extra, r.errors))
+
+    def test_bad_direction_mode_token(self):
+        r = parse("@H u->hermes #t1 TASK ^2 ~std x>y\nout: x\n")
+        self.assertFalse(r.ok)
+        self.assertTrue(has_code(r.errors, E_MODE), r.errors)
+
+    def test_legacy_header_without_dir_mode_is_mm(self):
+        r = parse("@H orch->sub:a #t1 TASK ^2 ~min\nout: x\n")
+        self.assertTrue(r.ok, r.errors)
+        self.assertEqual(r.packet.header.dir_mode, "")
+
+    def test_m2h_and_m2m_valid(self):
+        r = parse("@H hermes->u #t9 OK ^2 ~min m>h\nsum: done\n")
+        self.assertTrue(r.ok, r.errors)
+        self.assertEqual(r.packet.header.dir_mode, "m>h")
+        r2 = parse("@H sub:a->orch #t9 OK ^1 ~min m>m\nsum: done\n")
+        self.assertTrue(r2.ok, r2.errors)
+        self.assertEqual(r2.packet.header.dir_mode, "m>m")
+
+    def test_bad_u_block_and_signal(self):
+        H = "@H u->hermes #t1 TASK ^2 ~min h>m\n"
+        cases = [
+            H + "!u[sat:101]\nquote: q\nout: x\n",
+            H + "!u[joy:10]\nquote: q\nout: x\n",
+            H + "!u[sat:10,sat:20]\nquote: q\nout: x\n",
+            H + "!u[sat:]\nquote: q\nout: x\n",
+            H + "!u[sat\nquote: q\nout: x\n",
+            H + "!u[sat:5]\nsig: hack\nquote: q\nout: x\n",
+        ]
+        for text in cases:
+            r = parse(text)
+            self.assertFalse(r.ok, (text, r.errors))
+            self.assertTrue(has_code(r.errors, E_U), (text, r.errors))
+
+    def test_quote_too_long(self):
+        text = "@H u->hermes #t1 TASK ^2 ~min h>m\nquote: " + ("a" * 241) + "\nout: x\n"
+        r = parse(text)
+        self.assertFalse(r.ok)
+        self.assertTrue(has_code(r.errors, E_U), r.errors)
 
 
 if __name__ == "__main__":

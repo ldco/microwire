@@ -1,0 +1,7 @@
+@H u->hermes #t88 TASK ^2 ~std h>m
+!u[ang:0,irr:0,sat:92,frz:15]
+sig: warm
+quote: о, молодец, то что надо, спассибо
+goal: confirm result matches expectation
+tone: confirm_keep_direction
+out: ack 1line

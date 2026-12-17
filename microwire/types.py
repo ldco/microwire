@@ -10,6 +10,15 @@ OPERATORS = ("TASK", "CTX", "ABORT", "OK", "ERR", "NEED", "ASK", "SYNC")
 MODES = ("min", "std", "safe")
 PRIORITIES = (1, 2, 3)
 
+# Direction modes (SPEC.md §2.1): human->machine, machine->human, machine->machine.
+DIR_MODES = ("h>m", "m>h", "m>m")
+# Fields that only make sense when a human is the source (h>m).
+HUMAN_ONLY_KEYS = ("quote", "read", "sig", "tone")
+# Human-state scales in !u[...] (0..100, measured by code, not by an LLM).
+HUMAN_STATE_KEYS = ("ang", "irr", "sat", "frz", "urg")
+# Closed vocabulary for sig:.
+SIGNALS = ("caps", "prof", "typo", "burst", "warm")
+
 # Body keys in canonical serialization order (SPEC.md §5).
 KNOWN_KEYS = (
     "in",
@@ -22,6 +31,10 @@ KNOWN_KEYS = (
     "ask",
     "max",
     "err",
+    "quote",
+    "read",
+    "sig",
+    "tone",
 )
 
 # Error codes (SPEC.md §8).
@@ -31,6 +44,8 @@ E_MISSING = "E_MISSING"
 E_REF = "E_REF"
 E_SIZE = "E_SIZE"
 E_TRUNC = "E_TRUNC"
+E_MODE = "E_MODE"
+E_U = "E_U"
 
 # Warning codes used by the engine.
 W_SHIFT = "W_SHIFT"
@@ -52,6 +67,7 @@ class WireHeader:
     op: str = ""
     priority: Optional[int] = 2
     mode: str = ""
+    dir_mode: str = ""
     version: int = 1
 
 
@@ -70,6 +86,7 @@ class WirePacket:
 
     header: WireHeader
     fields: Dict[str, str] = field(default_factory=dict)
+    human: Dict[str, int] = field(default_factory=dict)
     tables: List[WireTable] = field(default_factory=list)
     extras: Dict[str, str] = field(default_factory=dict)
     raw: str = ""
