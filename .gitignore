@@ -4,5 +4,6 @@ __pycache__/
 .pytest_cache/
 .nutausik/
 .nocowboy/
+.design/
 
 landing/
