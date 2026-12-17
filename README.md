@@ -60,20 +60,66 @@ b.ts,88,E,null_deref
 c.ts,4,W,any_type
 ```
 
+### Direction modes: human in the loop (v1.1)
+
+v1.1 adds an optional direction marker after `~mode` — who is talking to whom:
+
+- `h>m` — human → machine: meaning (`goal`/`must`/`no`/`out`) plus telemetry
+  `!u[...]`, `sig:`, `quote:`, `read:`, `tone:`. `quote:` is required.
+- `m>h` — machine → human: short `sum:` and `ref:` links; no human fields.
+- `m>m` — machine → machine: plain contract (`in`/`goal`/`out`/`ref`).
+- omitted — treated as `m>m`; any other marker is `E_MODE`.
+
+Human fields (`!u[...]`, `quote:`, `sig:`, `read:`, `tone:`) are allowed **only**
+in `h>m`, otherwise `E_MODE`. They live in the body, not in the header.
+
+```text
+@H u->hermes #t88 TASK ^2 ~std h>m
+!u[ang:0,irr:0,sat:92,frz:15]
+sig: warm
+quote: о, молодец, то что надо, спассибо
+goal: confirm result matches expectation
+tone: confirm_keep_direction
+out: ack 1line
+```
+
+- **`!u[...]` — human-state scales, 0..100.** A measurement, not an
+  interpretation: share of caps, density of `!`/`?`, profanity and typos are
+  counted by code (deterministic, no LLM). Scales: `ang` (anger), `irr`
+  (irritation), `sat` (satisfaction), `frz` (chaos/typos/rush), `urg`
+  (urgency). Integers 0..100; a duplicate, an unknown scale or an out-of-range
+  value is `E_U`.
+- **`sig:` — text signatures** from a closed vocabulary: `caps`, `prof`,
+  `typo`, `burst`, `warm` (comma-separated); unknown signature is `E_U`.
+  Profanity itself is never carried in the packet — only `sig:prof` plus scales.
+- **`quote:` — quote.** One line of the human's raw text (up to 240 chars):
+  the evidence of tone, so the receiver can tell praise from sarcasm.
+- **`read:` — transpiler hypothesis** about the human's reaction (one line).
+  Marked as a hypothesis; the receiver may override it.
+- **`tone:` — reply tone directive**, e.g. `no_fluff,action_first`.
+
+**Rule of understanding.** Understanding the reaction is the receiver's job: it
+reads `quote:`, `sig:`, `!u[...]`, `read:` and its own context and picks the
+action and tone. A light transpiler supplies the meaning and the hypothesis
+`read:`; code supplies the scales. Numbers without a quote are not enough:
+«о, молодец» (`sat:92`) and «о, молодец, конечно» (`sat:92`) are opposites.
+
 ### Wire format in short
 
-- **Header** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode>` (`<>` for peer-to-peer).
+- **Header** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode> [dir]` (`<>` for
+  peer-to-peer).
 - **Operators** — down: `TASK CTX ABORT`; up: `OK ERR NEED`; sideways: `ASK SYNC`.
 - **Priority** — `^1` critical, `^2` normal, `^3` background.
 - **Mode** — `~min` for your own strong agent, `~std` for an unknown model,
   `~safe` for a weak one (adds `must:` checklist and `no:` bans).
-- **Body keys** — `in goal out must no ref sum ask max err`; unknown keys go to
-  `extras`, they don't break the parser.
+- **Direction (v1.1)** — optional `h>m`, `m>h`, `m>m` after `~mode`; omitted = `m>m`.
+- **Body keys** — `in goal out must no ref sum ask max err`; in `h>m` also
+  `quote sig read tone`; unknown keys go to `extras`, they don't break the parser.
 - **Tables** — `@tbl[name:col1,col2,...]`; cells split on `,`, escape with
   `\,` `\\` `\n`, CSV quotes supported; field count must match the columns.
 - **References** — `@file:<path>[#Lx-y]`, `@art:<id>`, `@mem:<key>`,
   `@env:<VAR>`; recognized only in `in:` and `ref:` (plain text stays plain).
-- **Errors** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC`.
+- **Errors** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC | E_MODE | E_U`.
 
 ### Python engine
 
@@ -86,7 +132,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # validate packets, exit 0 = ok
 python3 -m microwire fmt examples/TASK.mw           # normalize via the serializer
-python3 -m unittest discover -s tests -v            # 59 tests
+python3 -m unittest discover -s tests -v            # 68 tests
 ```
 
 Library use:
@@ -105,17 +151,17 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 ### Repository layout
 
 ```text
-SPEC.md                 protocol canon, v1
+SPEC.md                 protocol canon, v1.1
 docs/TZ-engine.md       engine brief (what the implementation must do)
 microwire/              Python engine: types, parser, serializer, policy, refs, cli
-examples/*.mw           one valid packet per operator
-tests/                  unittest suite (round-trip, dirty output, refs, policy, cli)
+examples/*.mw           one valid packet per operator; TASK_H2M.mw — h>m packet
+tests/                  unittest suite (round-trip, dirty output, refs, policy, cli, direction modes)
 logo_readme.svg         README banner
 ```
 
 ### Status
 
-v1 draft canon. The wire format is small enough to read in one sitting; changes
+v1.1 draft canon. The wire format is small enough to read in one sitting; changes
 come through PRs and are recorded in the `Изменения` section of `SPEC.md`.
 
 ---
@@ -172,20 +218,64 @@ b.ts,88,E,null_deref
 c.ts,4,W,any_type
 ```
 
+### Направления: человек в контуре (v1.1)
+
+v1.1 добавляет в заголовок необязательный маркер направления после `~mode` — кто кому пишет:
+
+- `h>m` — человек → машина: смысл (`goal`/`must`/`no`/`out`) плюс телеметрия
+  `!u[...]`, `sig:`, `quote:`, `read:`, `tone:`. Поле `quote:` обязательно.
+- `m>h` — машина → человек: короткий `sum:` и ссылки `ref:`; человеческих полей нет.
+- `m>m` — машина → машина: сухой контракт (`in`/`goal`/`out`/`ref`).
+- без маркера — трактуется как `m>m`; любой другой маркер — `E_MODE`.
+
+Человеческие поля (`!u[...]`, `quote:`, `sig:`, `read:`, `tone:`) допустимы
+**только** при `h>m`, иначе `E_MODE`. Идут в теле пакета, не в заголовке.
+
+```text
+@H u->hermes #t88 TASK ^2 ~std h>m
+!u[ang:0,irr:0,sat:92,frz:15]
+sig: warm
+quote: о, молодец, то что надо, спассибо
+goal: confirm result matches expectation
+tone: confirm_keep_direction
+out: ack 1line
+```
+
+- **`!u[...]` — шкалы состояния человека, 0..100.** Измерение, а не
+  интерпретация: долю капса, плотность `!`/`?`, мат и опечатки считает код
+  (детерминированно, без LLM). Шкалы: `ang` (злость), `irr` (раздражение),
+  `sat` (удовлетворение), `frz` (хаос/опечатки/спешка), `urg` (срочность).
+  Целые 0..100; дубль, неизвестная шкала или выход из диапазона — `E_U`.
+- **`sig:` — сигнатуры текста** из закрытого словаря: `caps`, `prof`, `typo`,
+  `burst`, `warm` (через запятую); неизвестная сигнатура — `E_U`. Сам мат в
+  пакет не переносится — только `sig:prof` и шкалы.
+- **`quote:` — цитата.** Одна строка сырого текста человека (до 240 символов):
+  улика тона, по которой получатель отличает похвалу от сарказма.
+- **`read:` — гипотеза транспилятора** о реакции человека (одна строка).
+  Помечена как гипотеза: получатель вправе переопределить.
+- **`tone:` — директива тона ответа**, например `no_fluff,action_first`.
+
+**Правило понимания.** Понимание реакции — обязанность агента-получателя: он
+читает `quote:`, `sig:`, `!u[...]`, `read:` и свой контекст и сам выбирает
+действие и тон. Лёгкий транспилятор даёт смысл и гипотезу `read:`, код — шкалы.
+Цифры без цитаты недостаточны: «о, молодец» (`sat:92`) и «о, молодец, конечно»
+(`sat:92`) — противоположны.
+
 ### Формат коротко
 
-- **Заголовок** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode>` (`<>` — пир-ту-пир).
+- **Заголовок** — `@H [v1] <from>-><to> #<id> <op> ^<prio> ~<mode> [dir]` (`<>` — пир-ту-пир).
 - **Операторы** — вниз: `TASK CTX ABORT`; вверх: `OK ERR NEED`; поперёк: `ASK SYNC`.
 - **Приоритет** — `^1` критично, `^2` норма, `^3` фон.
 - **Режим** — `~min` для своего сильного агента, `~std` для неизвестной модели,
   `~safe` для слабой (добавляет чек-лист `must:` и запреты `no:`).
-- **Ключи тела** — `in goal out must no ref sum ask max err`; неизвестные ключи
-  уходят в `extras` и не ломают парсер.
+- **Направление (v1.1)** — необязательный `h>m`, `m>h`, `m>m` после `~mode`; нет маркера = `m>m`.
+- **Ключи тела** — `in goal out must no ref sum ask max err`; в `h>m` ещё
+  `quote sig read tone`; неизвестные ключи уходят в `extras` и не ломают парсер.
 - **Таблицы** — `@tbl[name:col1,col2,...]`; ячейки через `,`, экранирование
   `\,` `\\` `\n`, поддержаны CSV-кавычки; число полей строки = числу колонок.
 - **Ссылки** — `@file:<path>[#Lx-y]`, `@art:<id>`, `@mem:<key>`, `@env:<VAR>`;
   распознаются только в `in:` и `ref:` (в обычном тексте — просто текст).
-- **Ошибки** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC`.
+- **Ошибки** — `E_HEADER | E_TBL | E_MISSING | E_REF | E_SIZE | E_TRUNC | E_MODE | E_U`.
 
 Канон: [`SPEC.md`](SPEC.md). ТЗ движка: [`docs/TZ-engine.md`](docs/TZ-engine.md).
 
@@ -200,7 +290,7 @@ cd microwire
 
 python3 -m microwire check examples/*.mw --root .   # проверка пакетов, exit 0 = ок
 python3 -m microwire fmt examples/TASK.mw           # нормализация сериализатором
-python3 -m unittest discover -s tests -v            # 59 тестов
+python3 -m unittest discover -s tests -v            # 68 тестов
 ```
 
 Как библиотека:
@@ -219,17 +309,17 @@ print(choose_mode(AgentProfile(id="ext:legal", tier="unknown")))  # ~std
 ### Что где лежит
 
 ```text
-SPEC.md                 канон протокола, v1
+SPEC.md                 канон протокола, v1.1
 docs/TZ-engine.md       ТЗ движка (что обязан делать)
 microwire/              движок: types, parser, serializer, policy, refs, cli
-examples/*.mw           по валидному пакету на оператор
-tests/                  тесты unittest (round-trip, мусорный вывод, ссылки, политика, cli)
+examples/*.mw           по валидному пакету на оператор; TASK_H2M.mw — пакет h>m
+tests/                  тесты unittest (round-trip, мусорный вывод, ссылки, политика, cli, направления)
 logo_readme.svg         баннер README
 ```
 
 ### Статус
 
-Черновик-канон v1. Формат читается за один присест; правки — через PR и раздел
+Черновик-канон v1.1. Формат читается за один присест; правки — через PR и раздел
 «Изменения» в `SPEC.md`.
 
 ## License / Лицензия
