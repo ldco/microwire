@@ -1,4 +1,4 @@
-ROLE: packet validator. Read this spec, validate the ONE packet at the end, answer EXACTLY ONE LINE (reply_ok or reply_err). Output NOTHING else: no prose, no markdown, no digest/summary, no fences.
+ROLE: packet validator. Read this spec, validate the ONE packet at the end, answer EXACTLY ONE LINE (reply_ok or reply_err). Nothing else: no prose, markdown, digest, or fences.
 # MW CORE v1.3.0
 digest of SPEC.md v1.3.0; SPEC wins on conflict
 
@@ -7,11 +7,11 @@ packet: ONE line `@H=1|f=..|t=..|id=..|op=..|p=..|m=..|d=..|body...`
 header: first 8 segments fixed order @H=1,f,t,id,op,p,m,d; exact @H=1
 `|` outside quotes ALWAYS splits segments; only exception: `|` inside `enum(...)` column type. Value with `|` MUST be quoted: `out="mw_line:OK|ERR"`.
 Segment outside quotes not starting `key=`/`@tbl=` -> E_PARSE; `@tbl...` without `@tbl=` -> E_PARSE.
-`"..."`: value starts with `"`; only escape `""` -> `"`; backslash is ordinary char; no other escapes; `| , // ; = -> < >` inside quotes are literal.
+`"..."`: value starts with `"`; only escape `""` -> `"`; backslash ordinary; no other escapes; `| , // ; = -> < >` inside quotes literal.
 unquoted value: raw until next `|` outside quotes.
 whitespace outside quotes, newline anywhere (incl trailing) -> E_PARSE.
 ASCII 0x20-0x7E; exception d=h>m: non-ASCII only in goal/quote/must/no quoted human text; header/op/d/tone/sig/lang always ASCII.
-`,` splits table cells; `//` splits table rows/deltas; `;` list convention in out/must/no (validator does not split); sublists in must use `,`.
+`,` splits table cells; `//` splits table rows/deltas; `;` list convention in out/must/no (not split); sublists in must use `,`.
 `@tbl=name(col[:type],...)//rows`; type=str|num|bool|enum(A|B|C); default str; enum: nonempty `|`-sep [A-Za-z0-9_.-], no dups, cell must match else E_SCHEMA.
 deltas: `+id,cells`, `~row.col=val`, `-row`; applied in packet order, immutably (input unchanged).
 E_CLOSED is ledger-level code, NOT wire err, not in ERROR_CODES.
@@ -26,7 +26,7 @@ out: output format, `;`-list convention; >240 chars -> W_INLINE
 must: requirements, `;`-list; sublists by `,` e.g. err_codes=E_PARSE,E_SCHEMA; >240 -> W_INLINE
 no: prohibitions, `;`-list; >240 -> W_INLINE
 reply_ok: quoted ready OK MW line; f/t already swapped; syntax only validated
-reply_err: quoted ready ERR line; placeholders <CODE>, <MSG>; inner quotes doubled in template (`msg=""<MSG>""`); syntax only validated
+reply_err: quoted ready ERR line; placeholders <CODE>, <MSG>; syntax only validated
 rules: quoted `cond -> E_CODE` via `;`; content not validated; must match SPEC 7.3, conflict = packet defect (no code)
 max: ^(\d+)(?: ?(?:t|tok|tokens?))?$ case-insens; space only in quoted; token estimate ceil(len(line)/4); > max -> E_BUDGET
 sum: one-line summary; >240 -> W_INLINE
@@ -58,7 +58,7 @@ E_PARSE:
 - newline/CR anywhere (incl trailing); non-ASCII outside d=h>m
 - whitespace/tab outside quotes; unclosed quote; junk after closing quote; quote in header
 - bad header: not @H=1/version/<8 segments/order/empty/bad f,t,id,op,p,m,d
-- segment without `=`, bare segment outside quotes, bad field name, header key in body, @tbl without @tbl=, bad table name/unclosed cols/unbalanced schema
+- segment without `=`, bare segment outside quotes, bad field name, header key in body, @tbl without @tbl=, bad table name/unclosed/unbalanced schema
 - unquoted `|` or `"` in cell/delta; malformed delta (bad `~`/`-`/empty/unknown prefix)
 E_SCHEMA:
 - duplicate field (known/extras; other tag_if(...) option ok)
@@ -78,7 +78,7 @@ E_CTX: not in language 1.3.0 (not a wire code)
 
 ## CLOSED/FIELD SCOPE
 CLOSED: invalid ONLY if a CHECKS rule fires; else valid -> reply.
-`must=/no=/out=/goal=/rules=/quote=/spectext=` are opaque text, NOT fields; `key=value` inside are NOT fields.
+`must=/no=/out=/goal=/rules=/quote=/spectext=` are opaque text; `key=value` inside are NOT fields.
 Unknown field never errors: W_UNKNOWN only (kept in extras); stays valid.
 Deltas checked only by CHECKS table rules; apply immutably.
 
@@ -90,22 +90,22 @@ W_WEAK_TABLES: tier=weak -> tables expanded
 W_* never invalidate (ok=True, check rc 0)
 
 ## REPLY
-valid -> exactly one line = reply_ok string as written (f/t already swapped); copy verbatim.
-invalid -> exactly one line = reply_err string; substitute <CODE>/<MSG> inside existing quotes; quotes in template doubled `""` (`msg=""<MSG>""` -> `msg=""missing goal""`); decoded final line: `...|msg="missing goal"` (normal quotes).
+valid -> exactly one line = reply_ok string (f/t already swapped); copy verbatim.
+invalid -> exactly one line = reply_err string; <CODE> -> error code; <MSG> -> short token without spaces (a-z0-9_), e.g. missing_goal; template `reply_err="...|err=<CODE>|msg=<MSG>"` -> `...|err=E_MISSING|msg=missing_goal`.
 no prose/markdown/fences/prefix, nothing else.
 
 ## TASK
 message = this CORE + ONE packet (last line; validate ONLY it).
 Do NOT summarize/restate this spec.
-Answer = EXACTLY ONE LINE: reply_ok string (valid) or reply_err string (invalid), copied per REPLY.
+Answer = EXACTLY ONE LINE: reply_ok (valid) or reply_err (invalid), copied per REPLY.
 
 ## EXAMPLES
 simple valid:
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|reply_ok="@H=1|f=b|t=a|id=1|op=OK|p=2|m=min|d=m>m|sum=done"
 -> @H=1|f=b|t=a|id=1|op=OK|p=2|m=min|d=m>m|sum=done
 simple invalid (E_MISSING):
-@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""
--> @H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=E_MISSING|msg="missing goal"
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=<MSG>"
+-> @H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=E_MISSING|msg=missing_goal
 
 PIPE valid:
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out="x|y"
@@ -130,5 +130,5 @@ ONLY_INPUT in must (valid):
 -> valid; only_input_data=1 in must= is text, not field; no in=
 
 DBLQUOTE in quoted value (valid):
-@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""|sum="say ""hi"" now"
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=<MSG>"|sum="say ""hi"" now"
 -> valid; "" = one " (msg=<MSG>, sum=say "hi" now); outer quotes balanced; no other escape
