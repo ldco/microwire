@@ -4,9 +4,6 @@ __pycache__/
 .pytest_cache/
 .nutausik/
 .nocowboy/
-design/
-
-landing/
 bench/openrouter/reports/
 bench/openrouter/pnpm-lock.yaml
 bench/openrouter/tsconfig.tsbuildinfo
