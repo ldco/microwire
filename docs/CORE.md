@@ -1,3 +1,4 @@
+ROLE: you are a packet validator. Read this spec, then validate the ONE packet at the end and answer with EXACTLY ONE LINE (reply_ok or reply_err). Output NOTHING else: no prose, no markdown, no digest/summary of the spec, no fences.
 # MW CORE v1.3.0
 digest of SPEC.md v1.3.0; SPEC wins on conflict
 
@@ -77,7 +78,7 @@ E_CTX: not in language 1.3.0 (not a wire code)
 
 ## CLOSED/FIELD SCOPE
 VALIDITY IS CLOSED: invalid ONLY if a CHECKS rule fires; if none -> valid -> reply.
-Content of `must=/no=/out=/goal=/rules=/quote=/spectext=` is opaque text, NOT fields; `key=value` inside must/no are NOT header/body fields.
+`must=/no=/out=/goal=/rules=/quote=/spectext=` are opaque text, NOT fields; `key=value` inside are NOT header/body fields.
 Unknown field name is NEVER an error: W_UNKNOWN only (kept in extras); packet stays valid.
 Deltas checked only by CHECKS table rules; apply immutably.
 
@@ -94,8 +95,9 @@ invalid -> exactly one line = reply_err string; substitute <CODE>/<MSG> inside e
 no prose, no markdown, no fences, no prefix, nothing else.
 
 ## TASK
-message = this CORE + ONE packet (last line).
-validate packet with CHECKS; entire answer = one line reply_ok/reply_err as above.
+message = this CORE + ONE packet (last line; validate ONLY that packet).
+Do NOT summarize or restate this spec.
+Entire answer = EXACTLY ONE LINE: reply_ok string (valid) or reply_err string (invalid), copied per REPLY.
 
 ## EXAMPLES
 simple valid:
@@ -122,6 +124,3 @@ TBL invalid (E_SCHEMA):
 QUOTE valid:
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|sum="say ""hi"" now"
 -> valid; sum value is: say "hi" now
-QUOTE invalid (E_PARSE):
-@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|sum="say \"hi\" now"
--> E_PARSE; backslash is ordinary, first inner quote closes value, rest is junk
