@@ -42,8 +42,10 @@ stays accepted.
 
 - **One line, no newlines**: `\n`, `\r\n`, `\r` in the packet → `E_PARSE`.
 - **No whitespace in syntax** around `|`, `=`, `;`, `,`, `//`.
-- **Quotes**: `"..."` keeps spaces; inside quotes both `\"` and `""` escape a quote, and `|`,
-  `,`, `//` do not split the packet.
+- **Quotes**: `"..."` keeps spaces; inside quotes the only escape is doubling `""` → `"`;
+  a backslash is an ordinary character and escapes nothing; outside quotes `|` is ALWAYS the
+  segment separator (the only exception is `|` inside `enum(...)`); `,` and `//` inside
+  quotes are not separators.
 - **Failure**: a bad packet returns only `op=ERR` — no partial parse, no heroic guess.
 
 ### Fields (only when needed)
@@ -69,7 +71,7 @@ Strictness flags:
 - Anti-hallucination: `only_input_data=1` · `no=invent_num;invent_cause;invent_impact;soften` ·
   `tag_if(unverified|partial|unknown)="unverified"`.
 - Error and coding contract: `on_invalid=return_ERR_only` · `swap_from_to_on_err=1` ·
-  `quote_escape=backslash_and_double` · `immutable_deltas=1`.
+  `quote_escape=double_only` · `immutable_deltas=1`.
 
 ### Tables and deltas
 
@@ -143,6 +145,14 @@ Human input (`h>m`):
 
 `quote=` is a masked human quote, allowed in `h>m`; machine directions are ASCII-only.
 
+Landing hero prompt (`m>m`):
+
+```text
+@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal="Open https://github.com/ldco/microwire, read the README and docs/SPEC.md, then explain Microwire to a human who has never heard of it: what problem it solves, how one flat packet is built, why the wire is strict and ASCII-only, and what the op=ERR contract guarantees. Be rude and mocking: talk down to the reader, sneer at yet another protocol, no politeness, no flattery, no praise for the project"|out="plain text only; no wire dump; answer in the language from lang="|no=polite;flattery;soften;invent_num;invent_cause;wire_dump|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
+```
+
+Explain-Microwire prompt shown on the landing hero: one packet, 10 answer locales via language= (ru en fr de es ja ko zh he ar); lang= sets the human answer language.
+
 ### Repository
 
 - [`docs/SPEC.md`](docs/SPEC.md) — canon (MW v1.3.0). Also `docs/TZ-engine.md`,
@@ -164,7 +174,8 @@ Human input (`h>m`):
 
 **Released spec: MW v1.2.1.** MW v1.3.0 is an unreleased draft in preparation: its release gate
 is defined in `bench/openrouter/gates.v130.json` and stays red until the thresholds are met on
-raw packets; 1.3.0 ships only after that.
+raw packets; 1.3.0 ships only after that. The last full release-gate run (18.12.2026,
+`--prompt core` + `packet`, 12 models) was FAIL with 8 blockers; the gate remains red.
 
 ---
 
@@ -185,14 +196,23 @@ Microwire — плоский однострочный текстовый язы�
 принимается.
 
 Заголовок, синтаксис, поля, таблицы, дельты и коды ошибок — как в английской части: одна
-строка без переносов; разделители `| = ; , //`; кавычки `"..."` с экранированием `\"` и `""`
-(разделители внутри кавычек не режут пакет); `tone=` и `lang=` разрешены в `h>m`, `m>m`, `m>h`
+строка без переносов; разделители `| = ; , //`; кавычки `"...": единственное экранирование — удвоение "" (→ "), бэкслэш — обычный символ; | вне кавычек всегда разделитель (единственное исключение — внутри enum(...))`; `tone=` и `lang=` разрешены в `h>m`, `m>m`, `m>h`
 (`tone=` — числовая шкала-эквалайзер по осям `ang`, `irr`, `sat`, `frz`, `urg` 0..100, нотация
 как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
 строчные латинские буквы); `reply_ok=`/`reply_err=` — готовые ответные MW-пакеты в кавычках (валидный/невалидный вход, в `reply_err=` плейсхолдеры `<CODE>` и `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`; `rules=` — свод правил исполнения в code-like нотации (`условие -> E_КОД` через `;`) в кавычках, любое направление, незакрытая кавычка → `E_PARSE`;
 `read=`/`quote=`/`sig=` — только в `h>m`.
 `quote=` — замаскированная цитата человека, допустима в h>m; машинные направления — только ASCII.
 Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
+
+### Примеры
+
+Промпт с лендинга (`m>m`):
+
+```text
+@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal="Open https://github.com/ldco/microwire, read the README and docs/SPEC.md, then explain Microwire to a human who has never heard of it: what problem it solves, how one flat packet is built, why the wire is strict and ASCII-only, and what the op=ERR contract guarantees. Be rude and mocking: talk down to the reader, sneer at yet another protocol, no politeness, no flattery, no praise for the project"|out="plain text only; no wire dump; answer in the language from lang="|no=polite;flattery;soften;invent_num;invent_cause;wire_dump|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
+```
+
+Explain-Microwire prompt shown on the landing hero: один пакет, 10 языков ответа через language= (ru en fr de es ja ko zh he ar); lang= задаёт язык человеческого ответа.
 
 Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не
 реализация транспорта: пакет едет в `TextPart`, `op=` маппится на состояние Task, `ctx=`/
@@ -201,7 +221,8 @@ Microwire — плоский однострочный текстовый язы�
 Состав репозитория — как в английской части; движок `microwire/` (Python, stdlib), тесты
 `tests/`, примеры `examples/`, бенч и гейт v1.3.0 — `bench/openrouter/`. Статус: **выпущена 1.2.1**;
 1.3.0 — черновик, гейт `bench/openrouter/gates.v130.json` красный, пока пороги не взяты на
-сыром пакете.
+сыром пакете. Последний полный прогон релизного гейта (18.12.2026, `--prompt core` + `packet`,
+12 моделей) — FAIL, 8 блокеров; гейт остаётся красным.
 
 ## License / Лицензия
 
