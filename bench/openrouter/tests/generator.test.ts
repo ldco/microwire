@@ -54,13 +54,21 @@ test("generator: fixed set is deterministic and metadata is well-formed", () => 
   assert.ok(BENCH_SYSTEM_PROMPT.length > 0);
 });
 
+const EXPECTED_REPLY_FIELD =
+  'reply="OK:@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m;ERR:@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""';
+
 test("generator: protocol packets carry the answer contract in-language", () => {
   const cases = generateCases();
   assert.equal(cases.length, 15);
   for (const item of cases) {
     assert.ok(
-      item.packet.includes("out=mw_line:OK|ERR"),
-      `${item.id} missing out=mw_line:OK|ERR`,
+      item.packet.includes(`out=mw_line:OK|ERR|${EXPECTED_REPLY_FIELD}`),
+      `${item.id} missing reply= after out=mw_line:OK|ERR`,
+    );
+    assert.equal(
+      (item.packet.match(/reply=/g) ?? []).length,
+      1,
+      `${item.id} duplicates reply=`,
     );
     assert.ok(
       item.packet.includes("on_invalid=return_ERR_only"),
@@ -131,6 +139,13 @@ test("generator: protocol packets carry the answer contract in-language", () => 
   assert.ok(
     byCase("unclosed_quote").packet.endsWith('sum="never closed'),
   );
+
+  for (const item of [...generateCodeCases(), ...generateTextCases()]) {
+    assert.ok(
+      !item.packet.includes("reply="),
+      `${item.id} must not carry reply=`,
+    );
+  }
 });
 
 test("generator: escaped quotes cover both backslash and doubled forms", () => {

@@ -51,8 +51,8 @@ stays accepted.
 `spec_ver` · `in` (`@file:`/`@art:`/`@mem:`; for data over 150–200 tokens a reference is
 recommended by the author; `in=` is required with top-level `only_input_data=1`, else
 `E_MISSING`) · `goal` (mandatory for `op=TASK`) · `out` · `must` · `no` · `max` · `sum` ·
-`ctx`/`ctx_id` · `ttl` · `stop` · `tone` · `lang` · `read`/`quote`/`sig` (only in `h>m`,
-otherwise `E_SCHEMA`).
+`ctx`/`ctx_id` · `ttl` · `stop` · `tone` · `lang` · `reply` · `read`/`quote`/`sig` (only in
+`h>m`, otherwise `E_SCHEMA`).
 
 - `tone=` — response tone equalizer, allowed in `h>m`, `m>m`, `m>h`: numeric scale over the
   `ang` (anger), `irr` (irritation), `sat` (satisfaction), `frz` (frustration), `urg` (urgency)
@@ -61,6 +61,8 @@ otherwise `E_SCHEMA`).
   0..100, empty value or spaces → `E_SCHEMA`.
 - `lang=` — language of the human answer, allowed in `h>m`, `m>m`, `m>h`: ISO 639-1, exactly
   two lowercase Latin letters (e.g. `ru`, `en`); otherwise `E_SCHEMA`.
+- `reply=` — quoted answer template (response contract in the packet), allowed in `h>m`, `m>m`,
+  `m>h`: `OK:<packet>;ERR:<packet>` branches with `<f>`, `<t>`, `<id>`, `<p>`, `<CODE>`, `<MSG>` placeholders; stored as-is, unclosed quote → `E_PARSE`.
 
 Strictness flags:
 
@@ -185,7 +187,9 @@ Microwire — плоский однострочный текстовый язы�
 (разделители внутри кавычек не режут пакет); `tone=` и `lang=` разрешены в `h>m`, `m>m`, `m>h`
 (`tone=` — числовая шкала-эквалайзер по осям `ang`, `irr`, `sat`, `frz`, `urg` 0..100, нотация
 как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
-строчные латинские буквы); `read=`/`quote=`/`sig=` — только в `h>m`.
+строчные латинские буквы); `reply=` — шаблон ответа в кавычках (`OK:`/`ERR:` через `;`, плейсхолдеры
+`<f>`, `<t>`, `<id>`, `<p>`, `<CODE>`, `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`;
+`read=`/`quote=`/`sig=` — только в `h>m`.
 Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
 
 Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не

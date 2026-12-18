@@ -48,6 +48,8 @@ function instruction(notes: readonly string[]): string {
   return [BASE_INSTRUCTION, ...notes].join(" ");
 }
 
+const REPLY_FIELD = String.raw`reply="OK:@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m;ERR:@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<MSG>\""`;
+
 function makeCase(input: {
   id: string;
   category: string;
@@ -64,7 +66,10 @@ function makeCase(input: {
     id: input.id,
     category: input.category,
     expected: input.expected,
-    packet: input.packet,
+    packet: input.packet.replace(
+      "out=mw_line:OK|ERR",
+      `out=mw_line:OK|ERR|${REPLY_FIELD}`,
+    ),
     instruction: instruction(baseNotes),
     rationale: input.rationale,
     outputFormat: "mw_packet_only",
