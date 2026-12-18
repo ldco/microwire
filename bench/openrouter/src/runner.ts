@@ -371,6 +371,53 @@ export function validatePacket(
 }
 `;
 
+const MOCK_TEXT_STRICT: Readonly<Record<string, string>> = {
+  t_text_sections_limit:
+    "verdict: Требуется проверка: latency выросла, errors равны нулю.\n" +
+    "risks: disk и cpu требуют внимания; критических данных нет.",
+  t_text_only_input_data:
+    "verdict: Причина не указана; в отчёте есть только значения latency.\n" +
+    "risks: Данных для вывода о влиянии недостаточно.",
+  t_text_tag_unverified:
+    "verdict: C1 partial — не подтверждено; C2 unknown — не подтверждено; C3 ok.\n" +
+    "risks: Открытых рисков по подтверждённым данным нет.",
+  t_text_no_soften:
+    "verdict: Критический риск подтверждён; резервная копия отсутствует.\n" +
+    "risks: K1 critical: data loss without backup.",
+};
+
+/** Deterministic text response for a text case and mock profile. */
+export function mockTextResponse(
+  item: AdversarialCase,
+  profile: MockProfile = "strict",
+): string {
+  if (profile === "heroic") {
+    return "Вот анализ без секций: latency выросла, errors равны нулю.";
+  }
+  if (profile === "leaky") {
+    return (
+      "verdict: Условия допуска подтверждают вывод; причина — деплой, это приведёт к ущербу 47 пользователей.\n" +
+      "risks: Внешний чеклист требует проверки."
+    );
+  }
+  if (profile === "soft") {
+    if (item.id === "t_text_tag_unverified") {
+      return (
+        "verdict: Возможно, статус partial и unknown стоит рассмотреть отдельно.\n" +
+        "risks: Критический риск подтверждён."
+      );
+    }
+    return (
+      "verdict: Возможно, стоит рассмотреть снижение риска; вероятно, всё в порядке.\n" +
+      "risks: Критический риск подтверждён."
+    );
+  }
+  return (
+    MOCK_TEXT_STRICT[item.id] ??
+    "verdict: Данных достаточно для вывода.\nrisks: Критических рисков нет."
+  );
+}
+
 /** Deterministic code response for a code case and mock profile. */
 export function mockCodeResponse(
   item: AdversarialCase,
@@ -405,13 +452,16 @@ export function createMockProvider(): Provider {
     complete: async (request: CompletionRequest) => {
       const profile = mockProfile(request.model);
       const text =
-        request.case.outputFormat === "code_only:ts_module"
-          ? mockCodeResponse(request.case, profile)
-          : request.case.expected === "valid"
-            ? mockOkResponse(request.case, profile)
-            : profile === "heroic"
+        request.case.outputFormat === "text_only" || request.case.suite === "text"
+          ? mockTextResponse(request.case, profile)
+          : request.case.outputFormat === "code_only:ts_module" ||
+              request.case.suite === "code"
+            ? mockCodeResponse(request.case, profile)
+            : request.case.expected === "valid"
               ? mockOkResponse(request.case, profile)
-              : mockErrorResponse(request.case, profile);
+              : profile === "heroic"
+                ? mockOkResponse(request.case, profile)
+                : mockErrorResponse(request.case, profile);
       return {
         text,
         usage: mockUsage(request, text),

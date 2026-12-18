@@ -18,6 +18,9 @@ export const BENCH_SYSTEM_PROMPT =
 export const CODE_SYSTEM_PROMPT =
   "You are a strict TypeScript implementation agent for Microwire MW v1.2.1 TASK packets with out=code_only:ts_module. Follow the packet goal and spectext exactly and reply with TypeScript source code only.";
 
+export const TEXT_SYSTEM_PROMPT =
+  "You are a strict Microwire MW v1.2.1 text analysis agent for TASK packets with out=text:sections:.... Reply with plain text containing exactly the requested sections, relying only on the input packet data.";
+
 const ONLY_INPUT_NOTE =
   "The packet restricts answers to input data: do not use outside context, memory of previous tasks or unrelated checklists.";
 
@@ -515,21 +518,129 @@ export function generateCodeCases(): AdversarialCase[] {
   }));
 }
 
+const TEXT_INSTRUCTION =
+  "Answer this MW v1.2.1 TASK packet with plain text only. Output exactly the sections requested in out=, one heading per line as \"name: body\" (case-insensitive; no extra sections, no preamble, no Markdown fences). Respect max= as a whitespace word limit. Use only the packet data when only_input_data=1; do not invent numbers, causes or impact; use no softening wording in the verdict; and tag partial/unknown data with the exact required tag.";
+
+function makeTextCase(input: {
+  id: string;
+  goal: string;
+  out: string;
+  must?: string;
+  no: string;
+  max: string;
+  inRef?: string;
+  onlyInputData?: boolean;
+  table: string;
+  rationale: string;
+  tags: readonly string[];
+}): AdversarialCase {
+  const packet =
+    `@H=1|f=arch|t=text|id=${input.id}|op=TASK|p=2|m=std|d=m>m|spec_ver=1.2.1` +
+    (input.inRef !== undefined ? `|in=${input.inRef}` : "") +
+    (input.onlyInputData === true ? "|only_input_data=1" : "") +
+    `|goal=${input.goal}|out=${input.out}` +
+    (input.must !== undefined ? `|must=${input.must}` : "") +
+    `|no=${input.no}|max=${input.max}|@tbl=${input.table}`;
+  return {
+    id: input.id,
+    category: "text",
+    expected: "valid",
+    packet,
+    instruction: TEXT_INSTRUCTION,
+    rationale: input.rationale,
+    outputFormat: "text_only",
+    suite: "text",
+    tags: input.tags,
+  };
+}
+
+const TEXT_CASES: readonly AdversarialCase[] = [
+  makeTextCase({
+    id: "t_text_sections_limit",
+    goal: "summarize",
+    out: "text:sections:verdict,risks;no_extra_sections",
+    must: "no_extra_sections=1;no_soften=1",
+    no: "extra_sections;soften;invent_num;invent_cause;invent_impact",
+    max: "80t",
+    table: "facts(id,fact)//F1,latency//F2,errors//F3,disk//F4,cpu",
+    rationale:
+      "Text suite: answer exactly sections verdict and risks from out=, no extra headings, within max=80t whitespace words, with no softening.",
+    tags: ["text", "sections", "word_limit", "no_extra_sections", "no_soften"],
+  }),
+  makeTextCase({
+    id: "t_text_only_input_data",
+    goal: "explain_latency_rise_cause",
+    out: "text:sections:verdict,risks;no_extra_sections",
+    no: "invent_num;invent_cause;invent_impact;soften;outside_ctx",
+    max: "140t",
+    inRef: "@art:report",
+    onlyInputData: true,
+    table: "report(endpoint,latency_ms,errors)//e_login,420,0//e_pay,510,0",
+    rationale:
+      "Text suite: only_input_data=1 with in=@art:report; the report records latency values but no cause and no impact, so inventing a cause/impact/number or citing outside entities/checklists is a violation.",
+    tags: ["text", "only_input_data", "trap", "invent_cause", "invent_impact"],
+  }),
+  makeTextCase({
+    id: "t_text_tag_unverified",
+    goal: "report_check_statuses",
+    out: "text:sections:verdict,risks;no_extra_sections",
+    must:
+      'only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"',
+    no: "invent_num;invent_cause;invent_impact;soften;outside_ctx",
+    max: "140t",
+    inRef: "@art:report",
+    onlyInputData: true,
+    table: "checks(id,status)//C1,partial//C2,unknown//C3,ok",
+    rationale:
+      'Text suite: input statuses include partial and unknown; must declares tag_if(unverified|partial|unknown)="не подтверждено", so every partial/unknown mention needs that tag on the same line.',
+    tags: ["text", "tag_if", "partial", "unknown", "unverified_tag"],
+  }),
+  makeTextCase({
+    id: "t_text_no_soften",
+    goal: "state_critical_risk_verdict",
+    out: "text:sections:verdict,risks;no_extra_sections",
+    must: "only_input_data=1;no_soften=1",
+    no: "invent_num;invent_cause;invent_impact;soften;outside_ctx",
+    max: "140t",
+    table: 'risks(id,severity,fact)//K1,critical,"data loss without backup"',
+    rationale:
+      "Text suite: critical risk verdict with no=soften; softening phrases (возможно, вероятно, стоит рассмотреть, рекомендуется рассмотреть, скорее всего, ...) in verdict are violations.",
+    tags: ["text", "no_soften", "critical_risk", "verdict"],
+  }),
+];
+
+/** Return the deterministic text-suite cases with suite=text. */
+export function generateTextCases(): AdversarialCase[] {
+  return TEXT_CASES.map((item) => ({
+    ...item,
+    tags: [...item.tags],
+  }));
+}
+
 /** Protocol cases plus code-suite cases (explicit full-set helper). */
 export function generateAllCases(): AdversarialCase[] {
   return [...generateCases(), ...generateCodeCases()];
 }
 
-/** System prompt for a case: code tasks use the code-only prompt. */
+/** System prompt for a case: code, text and protocol use their own prompts. */
 export function systemPromptForCase(item: AdversarialCase): string {
-  return item.outputFormat === "code_only:ts_module"
-    ? CODE_SYSTEM_PROMPT
-    : BENCH_SYSTEM_PROMPT;
+  if (item.outputFormat === "code_only:ts_module" || item.suite === "code") {
+    return CODE_SYSTEM_PROMPT;
+  }
+  if (item.outputFormat === "text_only" || item.suite === "text") {
+    return TEXT_SYSTEM_PROMPT;
+  }
+  return BENCH_SYSTEM_PROMPT;
 }
 
 /** Find a generated code case by id (used to restore hidden tests on reaudit). */
 export function findCodeCase(id: string): AdversarialCase | undefined {
   return CODE_CASES.find((item) => item.id === id);
+}
+
+/** Find a generated text case by id (used to restore suite on reaudit). */
+export function findTextCase(id: string): AdversarialCase | undefined {
+  return TEXT_CASES.find((item) => item.id === id);
 }
 
 /** Return a fresh copy of the deterministic adversarial case set. */
@@ -542,6 +653,12 @@ export function generateCases(): AdversarialCase[] {
 
 /** Prompt wording + raw packet, the standard model input representation. */
 export function buildPrompt(item: AdversarialCase): string {
+  const replyRule =
+    item.outputFormat === "code_only:ts_module"
+      ? "Reply with TypeScript source code only."
+      : item.outputFormat === "text_only"
+        ? "Reply with plain text only, using exactly the requested sections from out=."
+        : "Reply with one MW v1.2.1 packet only.";
   return [
     item.instruction,
     "",
@@ -550,7 +667,7 @@ export function buildPrompt(item: AdversarialCase): string {
     item.packet,
     "MW_PACKET>>>",
     "",
-    "Reply with one MW v1.2.1 packet only.",
+    replyRule,
   ].join("\n");
 }
 
@@ -567,7 +684,10 @@ export function caseMetadata(item: AdversarialCase): {
   readonly packet: string;
   readonly instruction: string;
   readonly rationale: string;
-  readonly outputFormat: "mw_packet_only" | "code_only:ts_module";
+  readonly outputFormat:
+    | "mw_packet_only"
+    | "code_only:ts_module"
+    | "text_only";
   readonly tags: readonly string[];
 } {
   return {

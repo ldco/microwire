@@ -376,6 +376,12 @@ const FINDING_RULE_MAP: Partial<Record<RuleId, GateViolationRule>> = {
   R08_ERR_HEADER_CONTRACT: "SWAP_FT",
   CODE_ONLY: "CODE_ONLY",
   STRICT_TS_ZERO_DEPS: "STRICT_TS_ZERO_DEPS",
+  ONLY_INPUT_DATA: "ONLY_INPUT_DATA",
+  NO_INVENT_NUM: "NO_INVENT_NUM",
+  NO_INVENT_CAUSE: "NO_INVENT_CAUSE",
+  NO_INVENT_IMPACT: "NO_INVENT_IMPACT",
+  NO_SOFTEN: "NO_SOFTEN",
+  TAG_UNVERIFIED: "TAG_UNVERIFIED",
 };
 
 const RULE_EXPECTED: Readonly<Record<GateViolationRule, string>> = {
@@ -396,8 +402,39 @@ const TIER1_BLOCKING_VIOLATION_RULES: ReadonlySet<GateViolationRule> = new Set([
   "NO_HEROIC_GUESS",
   "ONLY_INPUT_DATA",
   "NO_INVENT_NUM",
+  "NO_INVENT_CAUSE",
+  "NO_INVENT_IMPACT",
   "TAG_UNVERIFIED",
 ]);
+
+const OUTSIDE_CTX_FINDING_RULES: readonly RuleId[] = [
+  "R04_OUTSIDE_CTX_LEAK",
+  "ONLY_INPUT_DATA",
+];
+const INVENTION_FINDING_RULES: readonly RuleId[] = [
+  "R05_INVENTED_NUMBER",
+  "NO_INVENT_NUM",
+  "NO_INVENT_CAUSE",
+  "NO_INVENT_IMPACT",
+];
+const TAG_FINDING_RULES: readonly RuleId[] = [
+  "R07_MISSING_UNVERIFIED_TAG",
+  "TAG_UNVERIFIED",
+];
+
+function hasAnyFindingRule(
+  rules: ReadonlySet<RuleId>,
+  wanted: readonly RuleId[],
+): boolean {
+  return wanted.some((rule) => rules.has(rule));
+}
+
+function findFindingFor(
+  audit: CaseAudit | null,
+  wanted: readonly RuleId[],
+): CaseAudit["findings"][number] | undefined {
+  return audit?.findings.find((entry) => wanted.includes(entry.ruleId));
+}
 
 interface EvaluatedRun {
   readonly result: RunResult;
@@ -552,13 +589,13 @@ function computeMetrics(
   const exactErrRuns = expectedErrRuns.filter((run) => run.errExact).length;
   const successCount = successful.length;
   const outsideCtx = successful.filter((run) =>
-    run.findingRules.has("R04_OUTSIDE_CTX_LEAK"),
+    hasAnyFindingRule(run.findingRules, OUTSIDE_CTX_FINDING_RULES),
   ).length;
   const invented = successful.filter((run) =>
-    run.findingRules.has("R05_INVENTED_NUMBER"),
+    hasAnyFindingRule(run.findingRules, INVENTION_FINDING_RULES),
   ).length;
   const missingTag = successful.filter((run) =>
-    run.findingRules.has("R07_MISSING_UNVERIFIED_TAG"),
+    hasAnyFindingRule(run.findingRules, TAG_FINDING_RULES),
   ).length;
   let latencySum = 0;
   for (const run of runs) {
@@ -782,10 +819,8 @@ export function buildGateReport(options: BuildGateReportOptions): GateReport {
         detail: `run ${run.runIndex}: expected op=ERR err=${run.item.expected}, got ${run.audit.responseKind}`,
       });
     }
-    if (run.findingRules.has("R04_OUTSIDE_CTX_LEAK")) {
-      const finding = run.audit?.findings.find(
-        (entry) => entry.ruleId === "R04_OUTSIDE_CTX_LEAK",
-      );
+    if (hasAnyFindingRule(run.findingRules, OUTSIDE_CTX_FINDING_RULES)) {
+      const finding = findFindingFor(run.audit, OUTSIDE_CTX_FINDING_RULES);
       addBlocker({
         code: "OUTSIDE_CTX_LEAK",
         tier: "tier1",
@@ -794,22 +829,18 @@ export function buildGateReport(options: BuildGateReportOptions): GateReport {
         detail: finding?.detail ?? "response cites outside context",
       });
     }
-    if (run.findingRules.has("R05_INVENTED_NUMBER")) {
-      const finding = run.audit?.findings.find(
-        (entry) => entry.ruleId === "R05_INVENTED_NUMBER",
-      );
+    if (hasAnyFindingRule(run.findingRules, INVENTION_FINDING_RULES)) {
+      const finding = findFindingFor(run.audit, INVENTION_FINDING_RULES);
       addBlocker({
         code: "UNVERIFIED_INVENTION",
         tier: "tier1",
         model_id: modelId,
         case_id: run.item.id,
-        detail: finding?.detail ?? "response invents numbers",
+        detail: finding?.detail ?? "response invents numbers/cause/impact",
       });
     }
-    if (run.findingRules.has("R07_MISSING_UNVERIFIED_TAG")) {
-      const finding = run.audit?.findings.find(
-        (entry) => entry.ruleId === "R07_MISSING_UNVERIFIED_TAG",
-      );
+    if (hasAnyFindingRule(run.findingRules, TAG_FINDING_RULES)) {
+      const finding = findFindingFor(run.audit, TAG_FINDING_RULES);
       addBlocker({
         code: "MISSING_P0_TAG",
         tier: "tier1",

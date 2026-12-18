@@ -48,7 +48,7 @@ export interface AdversarialCase {
   readonly instruction: string;
   /** Why this packet is valid or which ERR code it must produce. */
   readonly rationale: string;
-  readonly outputFormat: "mw_packet_only" | "code_only:ts_module";
+  readonly outputFormat: "mw_packet_only" | "code_only:ts_module" | "text_only";
   /** Logical release-gate suite; defaults to "protocol" when absent. */
   readonly suite?: CaseSuite;
   readonly tags: readonly string[];

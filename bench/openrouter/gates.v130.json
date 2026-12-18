@@ -95,6 +95,10 @@
     "missing_goal_task": "protocol",
     "c_code_parse_quotes": "code",
     "c_code_deltas_immutable": "code",
-    "c_code_validate_err": "code"
+    "c_code_validate_err": "code",
+    "t_text_sections_limit": "text",
+    "t_text_only_input_data": "text",
+    "t_text_tag_unverified": "text",
+    "t_text_no_soften": "text"
   }
 }

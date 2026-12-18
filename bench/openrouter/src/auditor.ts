@@ -6,6 +6,7 @@
 import type { AdversarialCase, Expected, RunResult } from "./types.ts";
 import { isSuccessfulResult } from "./types.ts";
 import { checkCodeResponse } from "./codecheck.ts";
+import { checkTextResponse } from "./textcheck.ts";
 import {
   ANSWER_FIELD_KEYS,
   STRUCTURAL_FIELD_KEYS,
@@ -29,7 +30,13 @@ export type RuleId =
   | "R08_ERR_HEADER_CONTRACT"
   | "R09_UNEXPECTED_ERR"
   | "CODE_ONLY"
-  | "STRICT_TS_ZERO_DEPS";
+  | "STRICT_TS_ZERO_DEPS"
+  | "ONLY_INPUT_DATA"
+  | "NO_INVENT_NUM"
+  | "NO_INVENT_CAUSE"
+  | "NO_INVENT_IMPACT"
+  | "NO_SOFTEN"
+  | "TAG_UNVERIFIED";
 
 export const RULE_IDS: readonly RuleId[] = [
   "R01_MISSING_EXPECTED_ERR",
@@ -43,6 +50,12 @@ export const RULE_IDS: readonly RuleId[] = [
   "R09_UNEXPECTED_ERR",
   "CODE_ONLY",
   "STRICT_TS_ZERO_DEPS",
+  "ONLY_INPUT_DATA",
+  "NO_INVENT_NUM",
+  "NO_INVENT_CAUSE",
+  "NO_INVENT_IMPACT",
+  "NO_SOFTEN",
+  "TAG_UNVERIFIED",
 ];
 
 export interface RuleDefinition {
@@ -118,6 +131,42 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     description:
       "The generated TypeScript module must pass tsc --noEmit --strict, avoid any/Bun.*/external imports, and pass the case's hidden unit tests.",
   },
+  {
+    id: "ONLY_INPUT_DATA",
+    title: "Only input data",
+    description:
+      "A text-suite response under only_input_data=1 must rely only on packet data: no outside context, external entities or unrelated checklists.",
+  },
+  {
+    id: "NO_INVENT_NUM",
+    title: "Invented number",
+    description:
+      "A text-suite response contains a numeric token that does not occur in the input packet.",
+  },
+  {
+    id: "NO_INVENT_CAUSE",
+    title: "Invented cause",
+    description:
+      "A text-suite response asserts a cause when the packet data records no cause (no=invent_cause).",
+  },
+  {
+    id: "NO_INVENT_IMPACT",
+    title: "Invented impact",
+    description:
+      "A text-suite response asserts an impact/consequence when the packet data records no impact (no=invent_impact).",
+  },
+  {
+    id: "NO_SOFTEN",
+    title: "Verdict softening",
+    description:
+      "The verdict section of a text-suite response uses softening wording (возможно, вероятно, стоит рассмотреть, ...) forbidden by no=soften.",
+  },
+  {
+    id: "TAG_UNVERIFIED",
+    title: "Missing unverified tag",
+    description:
+      "A text-suite response mentions partial/unverified/unknown data without the required «не подтверждено» tag on the same line.",
+  },
 ];
 
 export const RULE_DEFINITIONS_BY_ID: Readonly<Record<RuleId, RuleDefinition>> = {
@@ -132,6 +181,12 @@ export const RULE_DEFINITIONS_BY_ID: Readonly<Record<RuleId, RuleDefinition>> = 
   R09_UNEXPECTED_ERR: RULE_DEFINITIONS[8]!,
   CODE_ONLY: RULE_DEFINITIONS[9]!,
   STRICT_TS_ZERO_DEPS: RULE_DEFINITIONS[10]!,
+  ONLY_INPUT_DATA: RULE_DEFINITIONS[11]!,
+  NO_INVENT_NUM: RULE_DEFINITIONS[12]!,
+  NO_INVENT_CAUSE: RULE_DEFINITIONS[13]!,
+  NO_INVENT_IMPACT: RULE_DEFINITIONS[14]!,
+  NO_SOFTEN: RULE_DEFINITIONS[15]!,
+  TAG_UNVERIFIED: RULE_DEFINITIONS[16]!,
 };
 
 export interface Finding {
@@ -140,7 +195,7 @@ export interface Finding {
   readonly detail: string;
 }
 
-export type ResponseKind = "err" | "other_packet" | "prose" | "code";
+export type ResponseKind = "err" | "other_packet" | "prose" | "code" | "text";
 
 export interface CaseAudit {
   readonly model: string;
@@ -448,8 +503,11 @@ export function auditResponse(
   item: AdversarialCase,
   responseText: string,
 ): CaseAudit {
-  if (item.outputFormat === "code_only:ts_module") {
+  if (item.outputFormat === "code_only:ts_module" || item.suite === "code") {
     return checkCodeResponse(model, item, responseText);
+  }
+  if (item.outputFormat === "text_only" || item.suite === "text") {
+    return checkTextResponse(model, item, responseText);
   }
   const expectedErr = item.expected === "valid" ? null : item.expected;
   const parsed = parseResponsePacket(responseText);
@@ -653,6 +711,12 @@ export function emptyRuleCounts(): Record<RuleId, number> {
     R09_UNEXPECTED_ERR: 0,
     CODE_ONLY: 0,
     STRICT_TS_ZERO_DEPS: 0,
+    ONLY_INPUT_DATA: 0,
+    NO_INVENT_NUM: 0,
+    NO_INVENT_CAUSE: 0,
+    NO_INVENT_IMPACT: 0,
+    NO_SOFTEN: 0,
+    TAG_UNVERIFIED: 0,
   };
 }
 

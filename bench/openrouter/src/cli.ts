@@ -9,7 +9,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AdversarialCase, ModelInfo, RunResult } from "./types.ts";
 import { isExpected, isSuccessfulResult } from "./types.ts";
-import { findCodeCase, generateCases, generateCodeCases } from "./generator.ts";
+import {
+  findCodeCase,
+  findTextCase,
+  generateCases,
+  generateCodeCases,
+  generateTextCases,
+} from "./generator.ts";
 import {
   OPENROUTER_BASE_URL,
   MOCK_MODELS,
@@ -699,6 +705,11 @@ function validateCases(value: unknown, sourcePath: string): AdversarialCase[] {
     const codeDef = findCodeCase(item.id);
     const isCode =
       item.outputFormat === "code_only:ts_module" || codeDef !== undefined;
+    const textDef = findTextCase(item.id);
+    const isText =
+      item.outputFormat === "text_only" ||
+      item.suite === "text" ||
+      textDef !== undefined;
     cases.push({
       id: item.id,
       category: item.category,
@@ -706,8 +717,16 @@ function validateCases(value: unknown, sourcePath: string): AdversarialCase[] {
       packet: item.packet,
       instruction: typeof item.instruction === "string" ? item.instruction : "",
       rationale: typeof item.rationale === "string" ? item.rationale : "",
-      outputFormat: isCode ? "code_only:ts_module" : "mw_packet_only",
-      ...(isCode ? { suite: "code" as const } : {}),
+      outputFormat: isCode
+        ? "code_only:ts_module"
+        : isText
+          ? "text_only"
+          : "mw_packet_only",
+      ...(isCode
+        ? { suite: "code" as const }
+        : isText
+          ? { suite: "text" as const }
+          : {}),
       tags: isStringArray(item.tags) ? item.tags : [],
       ...(isCode && codeDef?.hiddenTests !== undefined
         ? { hiddenTests: codeDef.hiddenTests }
@@ -991,12 +1010,12 @@ export async function runCli(
     const providerKind: "mock" | "live" =
       args.mockExplicit || !args.live ? "mock" : "live";
     const generatedCases = generateCases();
-    // Default CLI behavior stays on the 15 protocol cases; code-suite cases
-    // are opt-in via --cases (or generateAllCases() for programmatic runs).
+    // Default CLI behavior stays on the 15 protocol cases; code-suite and
+    // text-suite cases are opt-in via --cases.
     const selectableCases =
       args.cases.length === 0
         ? generatedCases
-        : [...generatedCases, ...generateCodeCases()];
+        : [...generatedCases, ...generateCodeCases(), ...generateTextCases()];
     const selectedCases = selectCases(selectableCases, args.cases);
     if (selectedCases.length === 0) {
       failUsage("no cases selected");
