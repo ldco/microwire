@@ -132,7 +132,8 @@ test("text: cases are marked suite text, mapped in case_suites and prompt uses t
   const sections = byId(textCases, "t_text_sections_limit");
   assert.ok(sections.packet.includes("max=80t"));
   assert.ok(sections.packet.includes("must=no_extra_sections=1;no_soften=1"));
-  assert.ok(sections.packet.length <= 80 * 4, "max=80t packet must fit engine budget");
+  const payload = sections.packet.replace(/\|rules="[^"]*"$/, "");
+  assert.ok(payload.length <= 80 * 4, "max=80t packet payload must fit engine budget");
   const tblRows = sections.packet.split("@tbl=")[1]?.split("//").slice(1) ?? [];
   assert.ok(tblRows.length >= 3 && tblRows.length <= 4);
   const onlyInput = byId(textCases, "t_text_only_input_data");

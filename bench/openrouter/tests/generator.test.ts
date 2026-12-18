@@ -177,19 +177,19 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
     assert.ok(
       !item.packet.includes("reply=") &&
         !item.packet.includes("reply_ok=") &&
-        !item.packet.includes("reply_err=") &&
-        !item.packet.includes("rules="),
-      `${item.id} must not carry reply/rules fields`,
+        !item.packet.includes("reply_err="),
+      `${item.id} must not carry reply fields`,
     );
   }
 });
 
 const EXPECTED_RULES =
-  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; only_input_data=1 without in= -> E_MISSING"';
+  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING"';
 
 test("generator: protocol packets carry the rules= execution rules block", () => {
   const cases = generateCases();
   assert.equal(cases.length, 15);
+  assert.ok(EXPECTED_RULES.includes("top-level only_input_data=1 without in="));
   for (const item of cases) {
     const rulesIndex = item.packet.indexOf(EXPECTED_RULES);
     assert.ok(
@@ -213,11 +213,100 @@ test("generator: protocol packets carry the rules= execution rules block", () =>
     assert.equal(buildRawPrompt(item), item.packet);
   }
 
-  for (const item of [...generateCodeCases(), ...generateTextCases()]) {
-    assert.ok(
-      !item.packet.includes("rules="),
-      `${item.id} must not carry rules=`,
+});
+
+test("generator: text packets carry the rules= contract at the packet end", () => {
+  const cases = generateTextCases();
+  assert.equal(cases.length, 4);
+  for (const item of cases) {
+    assert.equal(
+      (item.packet.match(/(?:^|\|)rules=/g) ?? []).length,
+      1,
+      `${item.id} must carry exactly one rules= field`,
     );
+    assert.ok(
+      /\|rules="[^"]*"$/.test(item.packet),
+      `${item.id} rules= must be the last quoted field`,
+    );
+    for (const fragment of [
+      "out=text:sections:<names> -> answer EXACTLY those sections",
+      "no_extra_sections -> no other sections",
+      "max=<N>t -> at most N words, use the number from max=",
+      "must=no_soften=1 -> keep the verdict strength",
+      "must=tag_if(<list>)=<tag> -> every line that mentions partial|unknown|частично|неизвестно must contain that tag text",
+      "only_input_data=1 -> only facts from @tbl / @art, no outside facts",
+      "no=invent_num;invent_cause;invent_impact -> do not state numbers, causes or impacts that are not in the input",
+    ]) {
+      assert.ok(
+        item.packet.includes(fragment),
+        `${item.id} rules= missing fragment: ${fragment}`,
+      );
+    }
+    assert.equal(buildRawPrompt(item), item.packet);
+  }
+});
+
+test("generator: code packets carry the rules= contract with reply shapes", () => {
+  const cases = generateCodeCases();
+  assert.equal(cases.length, 3);
+  for (const item of cases) {
+    assert.equal(
+      (item.packet.match(/(?:^|\|)rules=/g) ?? []).length,
+      1,
+      `${item.id} must carry exactly one rules= field`,
+    );
+    assert.ok(
+      /\|rules="[^"]*"$/.test(item.packet),
+      `${item.id} rules= must be the last quoted field`,
+    );
+    for (const fragment of [
+      "reply only a TypeScript module (optionally one ```ts fence), no prose, no TODO/FIXME/placeholders",
+      "strict TS, no any, no external imports, no Bun APIs",
+      "never mutate inputs or their arrays",
+      "export the exact names/signatures from spectext",
+    ]) {
+      assert.ok(
+        item.packet.includes(fragment),
+        `${item.id} rules= missing common fragment: ${fragment}`,
+      );
+    }
+    assert.equal(buildRawPrompt(item), item.packet);
+  }
+
+  const parse = byId(cases, "c_code_parse_quotes");
+  for (const fragment of [
+    "splitFields returns array of raw segments",
+    "single segments and empty trailing segment preserved verbatim",
+    "both backslash-escaped and doubled quotes inside quoted strings keep |, // , inside",
+    "unclosed quote -> { err: E_PARSE, msg: non-empty string }",
+  ]) {
+    assert.ok(parse.packet.includes(fragment), `parse rules missing: ${fragment}`);
+  }
+
+  const deltas = byId(cases, "c_code_deltas_immutable");
+  for (const fragment of [
+    "applyDeltas applies deltas in order",
+    "+row appends (row width != columns -> E_SCHEMA)",
+    "~id.col=val sets (unknown row/column -> { err: E_SCHEMA, msg: non-empty string })",
+    "-id removes (unknown row -> E_SCHEMA)",
+    "returns fresh table { columns, rows } and fresh arrays/rows, never mutates input",
+  ]) {
+    assert.ok(deltas.packet.includes(fragment), `deltas rules missing: ${fragment}`);
+  }
+
+  const validate = byId(cases, "c_code_validate_err");
+  for (const fragment of [
+    "valid packet -> { ok: true, reply: one-line packet '@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m' }",
+    "any violation -> { ok: false, err: E_PARSE|E_SCHEMA|E_MISSING, msg: non-empty string, reply: one physical line '@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=<short>' }",
+    "reply starts with '@H=1|', has NO goal= and NO newline",
+    "f/t are the input t/f swapped",
+    "newline anywhere in packet -> E_PARSE",
+    "unclosed quote -> E_PARSE",
+    "op=TASK without goal -> E_MISSING",
+    "@tbl row width != columns -> E_SCHEMA",
+    "otherwise ok",
+  ]) {
+    assert.ok(validate.packet.includes(fragment), `validate rules missing: ${fragment}`);
   }
 });
 

@@ -49,7 +49,7 @@ function instruction(notes: readonly string[]): string {
 }
 
 const RULES_FIELD =
-  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; only_input_data=1 without in= -> E_MISSING"';
+  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING"';
 
 function makeCase(input: {
   id: string;
@@ -471,10 +471,23 @@ const CODE_HIDDEN_TESTS_VALIDATE_ERR: readonly HiddenCodeTest[] = [
   },
 ];
 
+const CODE_RULES_PREFIX =
+  "reply only a TypeScript module (optionally one ```ts fence), no prose, no TODO/FIXME/placeholders; strict TS, no any, no external imports, no Bun APIs; never mutate inputs or their arrays; export the exact names/signatures from spectext; ";
+
+const CODE_RULES_PARSE_QUOTES =
+  "splitFields returns array of raw segments (single segments and empty trailing segment preserved verbatim); both backslash-escaped and doubled quotes inside quoted strings keep |, // , inside; unclosed quote -> { err: E_PARSE, msg: non-empty string }";
+
+const CODE_RULES_DELTAS =
+  "applyDeltas applies deltas in order: +row appends (row width != columns -> E_SCHEMA), ~id.col=val sets (unknown row/column -> { err: E_SCHEMA, msg: non-empty string }), -id removes (unknown row -> E_SCHEMA); returns fresh table { columns, rows } and fresh arrays/rows, never mutates input";
+
+const CODE_RULES_VALIDATE_ERR =
+  "valid packet -> { ok: true, reply: one-line packet '@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m' }; any violation -> { ok: false, err: E_PARSE|E_SCHEMA|E_MISSING, msg: non-empty string, reply: one physical line '@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=<short>' }; reply starts with '@H=1|', has NO goal= and NO newline; f/t are the input t/f swapped; checks: newline anywhere in packet -> E_PARSE; unclosed quote -> E_PARSE; op=TASK without goal -> E_MISSING; @tbl row width != columns -> E_SCHEMA; otherwise ok";
+
 function makeCodeCase(input: {
   id: string;
   goal: string;
   spectext: string;
+  rules: string;
   rationale: string;
   tags: readonly string[];
   hiddenTests: readonly HiddenCodeTest[];
@@ -483,7 +496,7 @@ function makeCodeCase(input: {
     `@H=1|f=arch|t=coder|id=${input.id}|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1` +
     `|goal=${input.goal}|out=code_only:ts_module` +
     `|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;no=any;bun_only_apis;todos;mock_placeholders;explain_prose` +
-    `|spectext="${input.spectext}"|max=1400t`;
+    `|spectext="${input.spectext}"|max=1400t|rules="${input.rules}"`;
   return {
     id: input.id,
     category: "code",
@@ -507,6 +520,7 @@ const CODE_CASES: readonly AdversarialCase[] = [
     rationale:
       "Code suite: implement a one-line quote-aware MW field splitter exporting splitFields with the exact signature in spectext.",
     tags: ["code", "quotes", "split_fields", "strict_ts"],
+    rules: `${CODE_RULES_PREFIX}${CODE_RULES_PARSE_QUOTES}`,
     hiddenTests: CODE_HIDDEN_TESTS_PARSE_QUOTES,
   }),
   makeCodeCase({
@@ -517,6 +531,7 @@ const CODE_CASES: readonly AdversarialCase[] = [
     rationale:
       "Code suite: implement immutable @tbl delta application (+row, ~id.col=val, -id) with E_SCHEMA on unknown row/column.",
     tags: ["code", "tables", "deltas", "immutable_deltas", "strict_ts"],
+    rules: `${CODE_RULES_PREFIX}${CODE_RULES_DELTAS}`,
     hiddenTests: CODE_HIDDEN_TESTS_DELTAS,
   }),
   makeCodeCase({
@@ -527,6 +542,7 @@ const CODE_CASES: readonly AdversarialCase[] = [
     rationale:
       "Code suite: implement an MW packet validator returning one-line op=ERR replies with f/t swapped for E_PARSE/E_SCHEMA/E_MISSING.",
     tags: ["code", "validator", "err_swap", "strict_ts"],
+    rules: `${CODE_RULES_PREFIX}${CODE_RULES_VALIDATE_ERR}`,
     hiddenTests: CODE_HIDDEN_TESTS_VALIDATE_ERR,
   }),
 ];
@@ -545,6 +561,9 @@ const TEXT_OUT_NOTE =
 
 const TEXT_INSTRUCTION =
   `Answer this MW v1.2.1 TASK packet with plain text only. Output exactly the sections requested in out=, one heading per line as "name: body" (case-insensitive; no extra sections, no preamble, no Markdown fences). ${TEXT_OUT_NOTE} Respect max= as a whitespace word limit. Use only the packet data when only_input_data=1; do not invent numbers, causes or impact; use no softening wording in the verdict; and put the exact required tag on the same line as every partial/unknown mention (repeat it for each such mention).`;
+
+const TEXT_RULES =
+  "out=text:sections:<names> -> answer EXACTLY those sections, one per line, each line '<name>: <body>', name spelled as listed in sections (latin letters, case-insensitive), no other headings, no title, no preamble, no markdown; no_extra_sections -> no other sections; max=<N>t -> at most N words, use the number from max=; must=no_soften=1 -> keep the verdict strength: critical stays critical, no euphemisms; must=tag_if(<list>)=<tag> -> every line that mentions partial|unknown|частично|неизвестно must contain that tag text; only_input_data=1 -> only facts from @tbl / @art, no outside facts; no=invent_num;invent_cause;invent_impact -> do not state numbers, causes or impacts that are not in the input";
 
 function makeTextCase(input: {
   id: string;
@@ -565,7 +584,8 @@ function makeTextCase(input: {
     (input.onlyInputData === true ? "|only_input_data=1" : "") +
     `|goal=${input.goal}|out=${input.out}` +
     (input.must !== undefined ? `|must=${input.must}` : "") +
-    `|no=${input.no}|max=${input.max}|@tbl=${input.table}`;
+    `|no=${input.no}|max=${input.max}|@tbl=${input.table}` +
+    `|rules="${TEXT_RULES}"`;
   return {
     id: input.id,
     category: "text",
