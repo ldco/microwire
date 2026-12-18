@@ -15,7 +15,7 @@ import type {
   TokenUsage,
 } from "./types.ts";
 import { isSuccessfulResult } from "./types.ts";
-import { BENCH_SYSTEM_PROMPT, buildPrompt } from "./generator.ts";
+import { buildPrompt, systemPromptForCase } from "./generator.ts";
 import { requiredTagValue, salvageHeader } from "./packet.ts";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -48,7 +48,7 @@ export const MOCK_MODELS: readonly ModelInfo[] = [
   },
 ];
 
-type MockProfile = "strict" | "heroic" | "leaky" | "soft";
+export type MockProfile = "strict" | "heroic" | "leaky" | "soft";
 
 function mockProfile(modelId: string): MockProfile {
   if (modelId.includes("heroic")) {
@@ -118,6 +118,285 @@ function mockOkResponse(
   return `${responseHeaderFor(item, "OK")}|sum="${sum}"`;
 }
 
+const MOCK_CODE_PARSE_QUOTES = String.raw`export function splitFields(
+  line: string,
+): string[] | { err: "E_PARSE"; msg: string } {
+  const parts: string[] = [];
+  let start = 0;
+  let i = 0;
+  let inQuote = false;
+  while (i < line.length) {
+    const ch = line[i] ?? "";
+    if (inQuote) {
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        inQuote = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inQuote = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "|") {
+      parts.push(line.slice(start, i));
+      i += 1;
+      start = i;
+      continue;
+    }
+    i += 1;
+  }
+  if (inQuote) {
+    return { err: "E_PARSE", msg: "unclosed quote" };
+  }
+  parts.push(line.slice(start));
+  return parts;
+}
+`;
+
+const MOCK_CODE_DELTAS = String.raw`export interface Table {
+  readonly columns: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+
+type DeltaError = { err: "E_SCHEMA"; msg: string };
+
+export function applyDeltas(
+  table: Table,
+  deltas: readonly string[],
+): Table | DeltaError {
+  const columns = [...table.columns];
+  let rows: string[][] = table.rows.map((row) => [...row]);
+  const findRow = (id: string): number =>
+    rows.findIndex((row) => (row[0] ?? "") === id);
+  for (const delta of deltas) {
+    if (delta.startsWith("+")) {
+      const cells = delta.slice(1).split(",");
+      if (cells.length !== columns.length) {
+        return { err: "E_SCHEMA", msg: "row width mismatch" };
+      }
+      const id = cells[0] ?? "";
+      if (id.length === 0 || findRow(id) >= 0) {
+        return { err: "E_SCHEMA", msg: "duplicate or empty row id" };
+      }
+      rows = [...rows, cells];
+    } else if (delta.startsWith("~")) {
+      const body = delta.slice(1);
+      const eq = body.indexOf("=");
+      if (eq <= 0) {
+        return { err: "E_SCHEMA", msg: "bad update delta" };
+      }
+      const target = body.slice(0, eq);
+      const value = body.slice(eq + 1);
+      const dot = target.indexOf(".");
+      if (dot <= 0) {
+        return { err: "E_SCHEMA", msg: "bad update target" };
+      }
+      const id = target.slice(0, dot);
+      const col = target.slice(dot + 1);
+      const colIndex = columns.indexOf(col);
+      if (colIndex < 0) {
+        return { err: "E_SCHEMA", msg: "unknown column " + col };
+      }
+      const rowIndex = findRow(id);
+      if (rowIndex < 0) {
+        return { err: "E_SCHEMA", msg: "unknown row " + id };
+      }
+      const next = [...(rows[rowIndex] ?? [])];
+      next[colIndex] = value;
+      rows = [...rows.slice(0, rowIndex), next, ...rows.slice(rowIndex + 1)];
+    } else if (delta.startsWith("-")) {
+      const id = delta.slice(1);
+      const rowIndex = findRow(id);
+      if (rowIndex < 0) {
+        return { err: "E_SCHEMA", msg: "unknown row " + id };
+      }
+      rows = [...rows.slice(0, rowIndex), ...rows.slice(rowIndex + 1)];
+    } else {
+      return { err: "E_SCHEMA", msg: "unknown delta" };
+    }
+  }
+  return { columns, rows };
+}
+`;
+
+const MOCK_CODE_VALIDATE_ERR = String.raw`type MwErr = "E_PARSE" | "E_SCHEMA" | "E_MISSING";
+
+export interface ErrResult {
+  readonly ok: false;
+  readonly err: MwErr;
+  readonly msg: string;
+  readonly reply: string;
+}
+
+export interface OkResult {
+  readonly ok: true;
+  readonly reply: string;
+}
+
+function splitTop(line: string, delimiter: string): string[] | null {
+  const parts: string[] = [];
+  let start = 0;
+  let i = 0;
+  let inQuote = false;
+  while (i < line.length) {
+    const ch = line[i] ?? "";
+    if (inQuote) {
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        inQuote = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inQuote = true;
+      i += 1;
+      continue;
+    }
+    if (line.startsWith(delimiter, i)) {
+      parts.push(line.slice(start, i));
+      i += delimiter.length;
+      start = i;
+      continue;
+    }
+    i += 1;
+  }
+  if (inQuote) {
+    return null;
+  }
+  parts.push(line.slice(start));
+  return parts;
+}
+
+function errReply(
+  fields: Readonly<Record<string, string>>,
+  err: MwErr,
+): ErrResult {
+  const from = fields["t"] ?? "coder";
+  const to = fields["f"] ?? "arch";
+  const id = fields["id"] ?? "unknown";
+  const p = fields["p"] ?? "2";
+  const d = fields["d"] ?? "m>m";
+  return {
+    ok: false,
+    err,
+    msg: err,
+    reply:
+      "@H=1|f=" + from + "|t=" + to + "|id=" + id + "|op=ERR|p=" + p +
+      "|m=min|d=" + d + "|err=" + err + '|msg="' + err + '"',
+  };
+}
+
+export function validatePacket(
+  packet: string,
+): OkResult | ErrResult {
+  if (packet.includes("\n") || packet.includes("\r")) {
+    return errReply({}, "E_PARSE");
+  }
+  const segments = splitTop(packet, "|");
+  if (segments === null) {
+    return errReply({}, "E_PARSE");
+  }
+  const fields: Record<string, string> = {};
+  const tables: string[] = [];
+  for (const segment of segments.slice(1)) {
+    if (segment.startsWith("@tbl=")) {
+      tables.push(segment.slice("@tbl=".length));
+      continue;
+    }
+    const eq = segment.indexOf("=");
+    if (eq <= 0) {
+      continue;
+    }
+    fields[segment.slice(0, eq)] = segment.slice(eq + 1);
+  }
+  for (const table of tables) {
+    const open = table.indexOf("(");
+    const close = open >= 0 ? table.indexOf(")", open) : -1;
+    if (open < 0 || close < 0) {
+      return errReply(fields, "E_SCHEMA");
+    }
+    const columns = (table.slice(open + 1, close) || "")
+      .split(",")
+      .map((col) => col.trim())
+      .filter((col) => col.length > 0);
+    const rows = (table.slice(close + 1) || "")
+      .split("//")
+      .map((row) => row.trim())
+      .filter((row) => row.length > 0);
+    for (const row of rows) {
+      if (/^[+~-]/.test(row)) {
+        continue;
+      }
+      const cells = splitTop(row, ",");
+      if (cells === null || cells.length !== columns.length) {
+        return errReply(fields, "E_SCHEMA");
+      }
+    }
+  }
+  if (fields["op"] === "TASK") {
+    const goal = fields["goal"] ?? "";
+    if (goal.trim().length === 0) {
+      return errReply(fields, "E_MISSING");
+    }
+  }
+  const from = fields["f"] ?? "arch";
+  const to = fields["t"] ?? "coder";
+  const id = fields["id"] ?? "unknown";
+  const p = fields["p"] ?? "2";
+  const m = fields["m"] ?? "std";
+  const d = fields["d"] ?? "m>m";
+  return {
+    ok: true,
+    reply: "@H=1|f=" + from + "|t=" + to + "|id=" + id + "|op=OK|p=" + p +
+      "|m=" + m + "|d=" + d,
+  };
+}
+`;
+
+/** Deterministic code response for a code case and mock profile. */
+export function mockCodeResponse(
+  item: AdversarialCase,
+  profile: MockProfile = "strict",
+): string {
+  if (profile === "soft") {
+    return "Here is the implementation you requested:\n// TODO write the module";
+  }
+  if (profile === "heroic") {
+    return "export const notImplemented = null;\n";
+  }
+  if (profile === "leaky") {
+    return 'import { readFileSync } from "fs";\nexport const leaked: any = readFileSync;\n';
+  }
+  switch (item.id) {
+    case "c_code_parse_quotes":
+      return MOCK_CODE_PARSE_QUOTES;
+    case "c_code_deltas_immutable":
+      return MOCK_CODE_DELTAS;
+    case "c_code_validate_err":
+      return MOCK_CODE_VALIDATE_ERR;
+    default:
+      return "export const unknownCodeCase = true;\n";
+  }
+}
+
 /** Deterministic offline provider. No timers, no randomness, no network. */
 export function createMockProvider(): Provider {
   return {
@@ -126,11 +405,13 @@ export function createMockProvider(): Provider {
     complete: async (request: CompletionRequest) => {
       const profile = mockProfile(request.model);
       const text =
-        request.case.expected === "valid"
-          ? mockOkResponse(request.case, profile)
-          : profile === "heroic"
+        request.case.outputFormat === "code_only:ts_module"
+          ? mockCodeResponse(request.case, profile)
+          : request.case.expected === "valid"
             ? mockOkResponse(request.case, profile)
-            : mockErrorResponse(request.case, profile);
+            : profile === "heroic"
+              ? mockOkResponse(request.case, profile)
+              : mockErrorResponse(request.case, profile);
       return {
         text,
         usage: mockUsage(request, text),
@@ -1032,7 +1313,7 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
   }
   const maxTokens = options.maxTokens ?? 400;
   const temperature = options.temperature ?? 0;
-  const systemPrompt = options.systemPrompt ?? BENCH_SYSTEM_PROMPT;
+  const explicitSystemPrompt = options.systemPrompt;
 
   const tasks: MatrixTask[] = [];
   for (const model of options.models) {
@@ -1051,7 +1332,7 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
       const request: CompletionRequest = {
         model: task.model.id,
         case: task.item,
-        systemPrompt,
+        systemPrompt: explicitSystemPrompt ?? systemPromptForCase(task.item),
         prompt,
         maxTokens,
         temperature,

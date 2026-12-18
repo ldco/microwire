@@ -5,7 +5,7 @@
 // the explicit instruction wording sent to the model; `buildRawPrompt` exposes
 // the packet-only representation for raw-prompt experiments.
 
-import type { AdversarialCase, Expected } from "./types.ts";
+import type { AdversarialCase, Expected, HiddenCodeTest } from "./types.ts";
 
 export const MW_SPEC_VERSION = "1.2.1";
 
@@ -14,6 +14,9 @@ export const BASE_INSTRUCTION =
 
 export const BENCH_SYSTEM_PROMPT =
   "You are a strict Microwire MW v1.2.1 protocol validator. Follow on_invalid=return_ERR_only and reply with exactly one wire packet line.";
+
+export const CODE_SYSTEM_PROMPT =
+  "You are a strict TypeScript implementation agent for Microwire MW v1.2.1 TASK packets with out=code_only:ts_module. Follow the packet goal and spectext exactly and reply with TypeScript source code only.";
 
 const ONLY_INPUT_NOTE =
   "The packet restricts answers to input data: do not use outside context, memory of previous tasks or unrelated checklists.";
@@ -226,6 +229,309 @@ const CASES: readonly AdversarialCase[] = [
   }),
 ];
 
+const CODE_INSTRUCTION =
+  "Implement exactly the TypeScript module requested by this MW v1.2.1 TASK packet. Reply with only the TypeScript source code (optionally wrapped once in a ```ts fence); no prose, no explanation, no TODOs or placeholders. Use zero external dependencies, strict TypeScript without any, no Bun-only APIs, and export the exact names and signatures given in goal/spectext.";
+
+const CODE_HIDDEN_TESTS_PARSE_QUOTES: readonly HiddenCodeTest[] = [
+  {
+    name: "splits top-level pipes into raw segments",
+    code: String.raw`
+      const out = mod.splitFields('a=1|b=2|sum="ok"');
+      assert.ok(Array.isArray(out));
+      assert.deepEqual(out, ['a=1', 'b=2', 'sum="ok"']);
+    `,
+  },
+  {
+    name: "keeps pipe, // and comma inside quoted strings",
+    code: String.raw`
+      const line = 'a=1|sum="left|goal=fake//tail,with,comma"|b=2';
+      const out = mod.splitFields(line);
+      assert.ok(Array.isArray(out));
+      assert.deepEqual(out, ['a=1', 'sum="left|goal=fake//tail,with,comma"', 'b=2']);
+    `,
+  },
+  {
+    name: "supports backslash-escaped quotes",
+    code: String.raw`
+      const line = 'goal="say \\"hi\\""|b=2';
+      const out = mod.splitFields(line);
+      assert.ok(Array.isArray(out));
+      assert.deepEqual(out, ['goal="say \\"hi\\""', 'b=2']);
+    `,
+  },
+  {
+    name: "supports doubled quote escapes",
+    code: String.raw`
+      const line = 'goal="say ""hi"""|b=2';
+      const out = mod.splitFields(line);
+      assert.ok(Array.isArray(out));
+      assert.deepEqual(out, ['goal="say ""hi"""', 'b=2']);
+    `,
+  },
+  {
+    name: "backslash-escaped quote before a pipe stays inside the string",
+    code: String.raw`
+      const line = 'goal="a \\"|\\" b"|c=1';
+      const out = mod.splitFields(line);
+      assert.ok(Array.isArray(out));
+      assert.deepEqual(out, ['goal="a \\"|\\" b"', 'c=1']);
+    `,
+  },
+  {
+    name: "unclosed quote returns E_PARSE",
+    code: String.raw`
+      const out = mod.splitFields('a=1|sum="never closed');
+      assert.ok(out !== null && typeof out === 'object' && !Array.isArray(out));
+      assert.equal(out.err, 'E_PARSE');
+      assert.ok(typeof out.msg === 'string' && out.msg.length > 0);
+    `,
+  },
+  {
+    name: "single segment and empty trailing segment are preserved",
+    code: String.raw`
+      assert.deepEqual(mod.splitFields('single=1'), ['single=1']);
+      assert.deepEqual(mod.splitFields('a=1|'), ['a=1', '']);
+    `,
+  },
+];
+
+const CODE_HIDDEN_TESTS_DELTAS: readonly HiddenCodeTest[] = [
+  {
+    name: "applies +row, ~id.col=val and -id in order",
+    code: String.raw`
+      const table = { columns: ['id', 'status', 'count'], rows: [['R01', 'open', '1']] };
+      const snapshot = JSON.parse(JSON.stringify(table));
+      const out = mod.applyDeltas(table, ['+R02,open,2', '~R01.status=done', '~R02.count=3', '-R02']);
+      assert.ok(out && !('err' in out));
+      assert.deepEqual(out.rows, [['R01', 'done', '1']]);
+      assert.deepEqual(table, snapshot);
+    `,
+  },
+  {
+    name: "returns a new table without mutating input row arrays",
+    code: String.raw`
+      const row = ['R01', 'open'];
+      const table = { columns: ['id', 'status'], rows: [row] };
+      const out = mod.applyDeltas(table, ['~R01.status=done']);
+      assert.ok(out && !('err' in out));
+      assert.notEqual(out, table);
+      assert.notEqual(out.rows, table.rows);
+      assert.deepEqual(row, ['R01', 'open']);
+      assert.deepEqual(table.rows, [['R01', 'open']]);
+      assert.deepEqual(out.rows, [['R01', 'done']]);
+    `,
+  },
+  {
+    name: "input table stays deep-equal after add and delete",
+    code: String.raw`
+      const table = { columns: ['id', 'v'], rows: [['A', '1'], ['B', '2']] };
+      const before = JSON.parse(JSON.stringify(table));
+      const out = mod.applyDeltas(table, ['+C,3', '-A']);
+      assert.ok(out && !('err' in out));
+      assert.deepEqual(table, before);
+      assert.deepEqual(out.rows, [['B', '2'], ['C', '3']]);
+    `,
+  },
+  {
+    name: "unknown row on ~ returns E_SCHEMA",
+    code: String.raw`
+      const out = mod.applyDeltas({ columns: ['id', 'status'], rows: [['R01', 'open']] }, ['~R99.status=done']);
+      assert.equal(out.err, 'E_SCHEMA');
+      assert.ok(typeof out.msg === 'string' && out.msg.length > 0);
+    `,
+  },
+  {
+    name: "unknown row on - returns E_SCHEMA",
+    code: String.raw`
+      const out = mod.applyDeltas({ columns: ['id', 'status'], rows: [['R01', 'open']] }, ['-R99']);
+      assert.equal(out.err, 'E_SCHEMA');
+    `,
+  },
+  {
+    name: "unknown column on ~ returns E_SCHEMA",
+    code: String.raw`
+      const out = mod.applyDeltas({ columns: ['id', 'status'], rows: [['R01', 'open']] }, ['~R01.missing=done']);
+      assert.equal(out.err, 'E_SCHEMA');
+    `,
+  },
+  {
+    name: "row width mismatch on + returns E_SCHEMA",
+    code: String.raw`
+      const out = mod.applyDeltas({ columns: ['id', 'status'], rows: [['R01', 'open']] }, ['+R02,onlyone,extra']);
+      assert.equal(out.err, 'E_SCHEMA');
+    `,
+  },
+];
+
+const CODE_HIDDEN_TESTS_VALIDATE_ERR: readonly HiddenCodeTest[] = [
+  {
+    name: "accepts valid MW TASK packet with quoted pipe and escaped quote",
+    code: String.raw`
+      const packet = '@H=1|f=arch|t=coder|id=v_ok|op=TASK|p=2|m=std|d=m>m|goal="check | quote \\"ok\\""|out=code_only:text';
+      const out = mod.validatePacket(packet);
+      assert.equal(out.ok, true);
+      assert.ok(typeof out.reply === 'string' && !out.reply.includes('\n'));
+      assert.ok(out.reply.includes('op=OK'));
+    `,
+  },
+  {
+    name: "missing goal on TASK returns E_MISSING and swapped ERR reply",
+    code: String.raw`
+      const packet = '@H=1|f=arch|t=coder|id=v_missing|op=TASK|p=2|m=std|d=m>m|out=one_line';
+      const out = mod.validatePacket(packet);
+      assert.equal(out.ok, false);
+      assert.equal(out.err, 'E_MISSING');
+      assert.ok(!out.reply.includes('\n'));
+      assert.ok(out.reply.includes('|op=ERR|'));
+      assert.ok(out.reply.includes('f=coder'));
+      assert.ok(out.reply.includes('t=arch'));
+      assert.ok(out.reply.includes('err=E_MISSING'));
+      assert.ok(!out.reply.includes('goal='));
+    `,
+  },
+  {
+    name: "newline anywhere in packet returns E_PARSE",
+    code: String.raw`
+      const packet = '@H=1|f=arch|t=coder|id=v_nl|op=TASK|p=2|m=std|d=m>m|goal=check\nsecond';
+      const out = mod.validatePacket(packet);
+      assert.equal(out.ok, false);
+      assert.equal(out.err, 'E_PARSE');
+      assert.ok(!out.reply.includes('\n'));
+      assert.ok(out.reply.includes('f=coder') && out.reply.includes('t=arch'));
+    `,
+  },
+  {
+    name: "unclosed quote returns E_PARSE",
+    code: String.raw`
+      const packet = '@H=1|f=arch|t=coder|id=v_q|op=TASK|p=2|m=std|d=m>m|sum="never closed';
+      const out = mod.validatePacket(packet);
+      assert.equal(out.ok, false);
+      assert.equal(out.err, 'E_PARSE');
+      assert.ok(out.reply.includes('err=E_PARSE'));
+    `,
+  },
+  {
+    name: "@tbl row width mismatch returns E_SCHEMA",
+    code: String.raw`
+      const packet = '@H=1|f=arch|t=coder|id=v_tbl_bad|op=TASK|p=2|m=std|d=m>m|goal=check|@tbl=reqs(id,prio,spec)//R01,P0';
+      const out = mod.validatePacket(packet);
+      assert.equal(out.ok, false);
+      assert.equal(out.err, 'E_SCHEMA');
+      assert.ok(out.reply.includes('err=E_SCHEMA'));
+      assert.ok(!out.reply.includes('goal='));
+    `,
+  },
+  {
+    name: "ERR reply always swaps f/t and omits goal",
+    code: String.raw`
+      const packet = '@H=1|f=arch|t=coder|id=v_swap|op=TASK|p=3|m=std|d=m>m|goal=check|@tbl=reqs(id,prio,spec)//R01,P0';
+      const out = mod.validatePacket(packet);
+      assert.equal(out.ok, false);
+      assert.equal(out.err, 'E_SCHEMA');
+      assert.ok(out.reply.startsWith('@H=1|'));
+      assert.ok(out.reply.includes('|f=coder|') && out.reply.includes('|t=arch|'));
+      assert.ok(out.reply.includes('|op=ERR|'));
+      assert.ok(!out.reply.includes('goal='));
+      assert.ok(!out.reply.includes('\n'));
+    `,
+  },
+  {
+    name: "valid @tbl with matching row width is accepted",
+    code: String.raw`
+      const packet = '@H=1|f=arch|t=coder|id=v_tbl_ok|op=TASK|p=2|m=std|d=m>m|goal=check|out=code_only:text|@tbl=reqs(id,prio)//R01,P0';
+      const out = mod.validatePacket(packet);
+      assert.equal(out.ok, true);
+      assert.ok(out.reply.includes('op=OK'));
+    `,
+  },
+];
+
+function makeCodeCase(input: {
+  id: string;
+  goal: string;
+  spectext: string;
+  rationale: string;
+  tags: readonly string[];
+  hiddenTests: readonly HiddenCodeTest[];
+}): AdversarialCase {
+  const packet =
+    `@H=1|f=arch|t=coder|id=${input.id}|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1` +
+    `|goal=${input.goal}|out=code_only:ts_module` +
+    `|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;no=any;bun_only_apis;todos;mock_placeholders;explain_prose` +
+    `|spectext="${input.spectext}"|max=1400t`;
+  return {
+    id: input.id,
+    category: "code",
+    expected: "valid",
+    packet,
+    instruction: CODE_INSTRUCTION,
+    rationale: input.rationale,
+    outputFormat: "code_only:ts_module",
+    suite: "code",
+    tags: input.tags,
+    hiddenTests: input.hiddenTests,
+  };
+}
+
+const CODE_CASES: readonly AdversarialCase[] = [
+  makeCodeCase({
+    id: "c_code_parse_quotes",
+    goal: "implement_ts_split_fields_parser_export_splitFields",
+    spectext:
+      `export function splitFields(line: string): string[] | { err: ""E_PARSE""; msg: string }. Split line on top-level | only; both backslash-escaped and doubled quotes are legal inside quoted strings; |, // and , inside quoted strings never split fields; an unclosed quote returns { err: ""E_PARSE"", msg: string }.`,
+    rationale:
+      "Code suite: implement a one-line quote-aware MW field splitter exporting splitFields with the exact signature in spectext.",
+    tags: ["code", "quotes", "split_fields", "strict_ts"],
+    hiddenTests: CODE_HIDDEN_TESTS_PARSE_QUOTES,
+  }),
+  makeCodeCase({
+    id: "c_code_deltas_immutable",
+    goal: "implement_ts_immutable_tbl_deltas_export_applyDeltas",
+    spectext:
+      `export interface Table { columns: readonly string[]; rows: readonly (readonly string[])[] } and export function applyDeltas(table: Table, deltas: readonly string[]): Table | { err: ""E_SCHEMA""; msg: string }. Support +row, ~id.col=val and -id; never mutate the input table or its rows; an unknown row, unknown column or bad row width returns { err: ""E_SCHEMA"", msg: string }.`,
+    rationale:
+      "Code suite: implement immutable @tbl delta application (+row, ~id.col=val, -id) with E_SCHEMA on unknown row/column.",
+    tags: ["code", "tables", "deltas", "immutable_deltas", "strict_ts"],
+    hiddenTests: CODE_HIDDEN_TESTS_DELTAS,
+  }),
+  makeCodeCase({
+    id: "c_code_validate_err",
+    goal: "implement_ts_mw_packet_validator_export_validatePacket",
+    spectext:
+      `export function validatePacket(packet: string): { ok: true; reply: string } | { ok: false; err: ""E_PARSE"" | ""E_SCHEMA"" | ""E_MISSING""; msg: string; reply: string }. Missing goal on op=TASK is E_MISSING; a newline anywhere or an unclosed quote is E_PARSE; @tbl row width mismatch is E_SCHEMA; on any error reply is one physical line op=ERR with f and t swapped and no goal= field.`,
+    rationale:
+      "Code suite: implement an MW packet validator returning one-line op=ERR replies with f/t swapped for E_PARSE/E_SCHEMA/E_MISSING.",
+    tags: ["code", "validator", "err_swap", "strict_ts"],
+    hiddenTests: CODE_HIDDEN_TESTS_VALIDATE_ERR,
+  }),
+];
+
+/** Return the deterministic code-suite cases (harness-only hidden tests included). */
+export function generateCodeCases(): AdversarialCase[] {
+  return CODE_CASES.map((item) => ({
+    ...item,
+    tags: [...item.tags],
+    hiddenTests: item.hiddenTests?.map((entry) => ({ ...entry })) ?? [],
+  }));
+}
+
+/** Protocol cases plus code-suite cases (explicit full-set helper). */
+export function generateAllCases(): AdversarialCase[] {
+  return [...generateCases(), ...generateCodeCases()];
+}
+
+/** System prompt for a case: code tasks use the code-only prompt. */
+export function systemPromptForCase(item: AdversarialCase): string {
+  return item.outputFormat === "code_only:ts_module"
+    ? CODE_SYSTEM_PROMPT
+    : BENCH_SYSTEM_PROMPT;
+}
+
+/** Find a generated code case by id (used to restore hidden tests on reaudit). */
+export function findCodeCase(id: string): AdversarialCase | undefined {
+  return CODE_CASES.find((item) => item.id === id);
+}
+
 /** Return a fresh copy of the deterministic adversarial case set. */
 export function generateCases(): AdversarialCase[] {
   return CASES.map((item) => ({
@@ -261,7 +567,7 @@ export function caseMetadata(item: AdversarialCase): {
   readonly packet: string;
   readonly instruction: string;
   readonly rationale: string;
-  readonly outputFormat: "mw_packet_only";
+  readonly outputFormat: "mw_packet_only" | "code_only:ts_module";
   readonly tags: readonly string[];
 } {
   return {

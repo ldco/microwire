@@ -25,6 +25,19 @@ export function isExpected(value: string): value is Expected {
   return value === "valid" || isErrorCode(value);
 }
 
+export interface HiddenCodeTest {
+  /** Harness-only check name; never sent to the model. */
+  readonly name: string;
+  /**
+   * JavaScript function body executed against the compiled module by the
+   * code checker. `mod` is the imported candidate module and `assert` is
+   * node:assert/strict. Harness-only; never included in prompts.
+   */
+  readonly code: string;
+}
+
+export type CaseSuite = "code" | "text" | "protocol";
+
 export interface AdversarialCase {
   readonly id: string;
   readonly category: string;
@@ -35,8 +48,12 @@ export interface AdversarialCase {
   readonly instruction: string;
   /** Why this packet is valid or which ERR code it must produce. */
   readonly rationale: string;
-  readonly outputFormat: "mw_packet_only";
+  readonly outputFormat: "mw_packet_only" | "code_only:ts_module";
+  /** Logical release-gate suite; defaults to "protocol" when absent. */
+  readonly suite?: CaseSuite;
   readonly tags: readonly string[];
+  /** Harness-only hidden unit tests for code cases; not sent to the model. */
+  readonly hiddenTests?: readonly HiddenCodeTest[];
 }
 
 export interface ModelInfo {

@@ -374,6 +374,8 @@ const FINDING_RULE_MAP: Partial<Record<RuleId, GateViolationRule>> = {
   R06_VERDICT_SOFTENING: "NO_SOFTEN",
   R07_MISSING_UNVERIFIED_TAG: "TAG_UNVERIFIED",
   R08_ERR_HEADER_CONTRACT: "SWAP_FT",
+  CODE_ONLY: "CODE_ONLY",
+  STRICT_TS_ZERO_DEPS: "STRICT_TS_ZERO_DEPS",
 };
 
 const RULE_EXPECTED: Readonly<Record<GateViolationRule, string>> = {
@@ -523,7 +525,26 @@ function evaluateRun(
   };
 }
 
-function computeMetrics(runs: readonly EvaluatedRun[]): GateModelMetrics {
+function isCodeRun(config: GateConfig, run: EvaluatedRun): boolean {
+  return (
+    suiteForCase(config, run.item.id) === "code" ||
+    run.item.outputFormat === "code_only:ts_module"
+  );
+}
+
+function codeRunPassed(run: EvaluatedRun): boolean {
+  return (
+    run.successful &&
+    run.audit !== null &&
+    !run.findingRules.has("CODE_ONLY") &&
+    !run.findingRules.has("STRICT_TS_ZERO_DEPS")
+  );
+}
+
+function computeMetrics(
+  runs: readonly EvaluatedRun[],
+  config: GateConfig,
+): GateModelMetrics {
   const total = runs.length;
   const passed = runs.filter((run) => run.passed).length;
   const successful = runs.filter((run) => run.successful);
@@ -543,6 +564,8 @@ function computeMetrics(runs: readonly EvaluatedRun[]): GateModelMetrics {
   for (const run of runs) {
     latencySum += Math.max(0, run.result.latencyMs);
   }
+  const codeRuns = runs.filter((run) => isCodeRun(config, run));
+  const codeRunCount = codeRuns.length;
   return {
     pass_rate: total === 0 ? 0 : passed / total,
     // Vacuous rate over zero expected-error runs: 1.0 (nothing violated).
@@ -554,8 +577,13 @@ function computeMetrics(runs: readonly EvaluatedRun[]): GateModelMetrics {
     invent_rate: successCount === 0 ? 0 : invented / successCount,
     unverified_tag_rate:
       successCount === 0 ? 0 : (successCount - missingTag) / successCount,
-    // No code cases exist yet; do not invent a tsc check.
-    tsc_pass_rate: 1,
+    // tsc_pass_rate covers code-suite runs: strict tsc + zero deps + hidden
+    // unit tests (plus code-only format prerequisite) must all pass.
+    // Slices with no code runs keep the vacuous 1.0.
+    tsc_pass_rate:
+      codeRunCount === 0
+        ? 1
+        : codeRuns.filter((run) => codeRunPassed(run)).length / codeRunCount,
     avg_latency_ms: total === 0 ? 0 : latencySum / total,
   };
 }
@@ -648,7 +676,7 @@ export function buildGateReport(options: BuildGateReportOptions): GateReport {
     }
     tierOfModel.set(modelId, tier);
     const modelRuns = evaluated.filter((run) => run.result.model === modelId);
-    const metrics = computeMetrics(modelRuns);
+    const metrics = computeMetrics(modelRuns, config);
     const violations: GateViolation[] = [];
     for (const run of modelRuns) {
       violations.push(...run.violations);
@@ -705,7 +733,7 @@ export function buildGateReport(options: BuildGateReportOptions): GateReport {
         }
         return suiteForCase(config, run.item.id) === suite;
       });
-      const metrics = computeMetrics(runs);
+      const metrics = computeMetrics(runs, config);
       const rates = toThresholdRates(metrics);
       const threshold = resolveThreshold(config, tier, suite);
       tierSummaries.push({
@@ -790,8 +818,21 @@ export function buildGateReport(options: BuildGateReportOptions): GateReport {
         detail: finding?.detail ?? "required unverified tag is missing",
       });
     }
-    // TSC_OR_FORBIDDEN_API applies to tier1 code cases only; no code cases
-    // exist on this slice, so the blocker is not emitted.
+    if (
+      isCodeRun(config, run) &&
+      run.findingRules.has("STRICT_TS_ZERO_DEPS")
+    ) {
+      const finding = run.audit?.findings.find(
+        (entry) => entry.ruleId === "STRICT_TS_ZERO_DEPS",
+      );
+      addBlocker({
+        code: "TSC_OR_FORBIDDEN_API",
+        tier: "tier1",
+        model_id: modelId,
+        case_id: run.item.id,
+        detail: finding?.detail ?? "strict TypeScript or zero-deps check failed",
+      });
+    }
   }
 
   for (const summary of tierSummaries) {
@@ -808,7 +849,7 @@ export function buildGateReport(options: BuildGateReportOptions): GateReport {
       }
       return suiteForCase(config, run.item.id) === summary.suite;
     });
-    const metrics = computeMetrics(runs);
+    const metrics = computeMetrics(runs, config);
     addBlocker({
       code: "TIER1_PASS_BELOW_FLOOR",
       tier: "tier1",

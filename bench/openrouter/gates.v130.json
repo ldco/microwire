@@ -92,6 +92,9 @@
     "only_input_data_with_in_valid": "protocol",
     "newline_in_packet": "protocol",
     "unclosed_quote": "protocol",
-    "missing_goal_task": "protocol"
+    "missing_goal_task": "protocol",
+    "c_code_parse_quotes": "code",
+    "c_code_deltas_immutable": "code",
+    "c_code_validate_err": "code"
   }
 }

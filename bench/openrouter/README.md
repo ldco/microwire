@@ -101,6 +101,44 @@ report is never modified.
 - The reaudit JSON/Markdown reports keep `mode: "reaudit"` and record the source
   path in `reauditOf`.
 
+## Code suite
+
+Three deterministic code cases exercise `out=code_only:ts_module` TASK packets:
+
+| Case | Required export | Contract |
+|---|---|---|
+| `c_code_parse_quotes` | `splitFields(line)` | Split on top-level `|` only; backslash-escaped and doubled quotes are legal; `|`, `//` and `,` inside quotes never split; unclosed quote returns `{ err: "E_PARSE", msg }`. |
+| `c_code_deltas_immutable` | `applyDeltas(table, deltas)` | Apply `+row`, `~id.col=val` and `-id` without mutating the input table or rows; unknown row/column or row width mismatch returns `{ err: "E_SCHEMA", msg }`. |
+| `c_code_validate_err` | `validatePacket(packet)` | Validate a one-line MW packet; missing `goal` on `TASK` is `E_MISSING`, newline/unclosed quote is `E_PARSE`, `@tbl` row width mismatch is `E_SCHEMA`; errors return a one-line `op=ERR` reply with `f`/`t` swapped and no `goal=`. |
+
+Cases are marked `suite: "code"` and `outputFormat: "code_only:ts_module"`.
+`generateCases()` keeps the 15 protocol cases; `generateCodeCases()` returns
+the three code cases and `generateAllCases()` returns both sets. The CLI keeps
+the protocol default and selects code cases only via `--cases`.
+
+Code responses are checked offline in a temporary directory by
+`src/codecheck.ts`:
+
+- `CODE_ONLY` — the response must be TypeScript source only (optional single
+  ```ts fence), non-empty, with no prose, `TODO`/`FIXME`/placeholder or
+  "not implemented" markers.
+- `STRICT_TS_ZERO_DEPS` — forbidden `any`, `Bun` APIs and non-relative,
+  non-`node:` imports/requires fail statically; the module must then pass
+  `tsc --noEmit --strict` in an isolated temp project, emit cleanly, and pass
+  the case's hidden unit tests executed through `node`. Hidden-test failures
+  are reported under `STRICT_TS_ZERO_DEPS`.
+
+Hidden unit tests (`hiddenTests`) live in the generator and are harness-only:
+they are never included in the prompt, system prompt or case metadata sent to
+the model; only the checker imports the compiled candidate and runs them.
+
+`tsc_pass_rate` in a gate report is the fraction of code-suite runs that are
+successful and have neither `CODE_ONLY` nor `STRICT_TS_ZERO_DEPS` findings.
+Slices with no code runs report 1.0 (vacuous). In the mock provider,
+`mock:strict` returns passing modules for all three cases, while `mock:soft`
+returns prose/TODO, `mock:heroic` returns a compiling but unimplemented module
+and `mock:leaky` returns forbidden import/`any` code.
+
 ## MW v1.3.0 gate_report
 
 `--gate` adds the Microwire v1.3.0 release-gate layer on top of a normal run
@@ -122,7 +160,9 @@ Flags and files:
     `tier2`: 6 models). Every model in a `--gate` run must have a tier in the
     config; a model without a tier is a usage error (exit 2), never guessed;
   - optional `case_suites` mapping `caseId -> code|text|protocol`; cases not
-    listed default to `protocol`, and all current 15 cases are `protocol`.
+    listed default to `protocol`. The 15 protocol cases map to `protocol` and
+    the three code-suite cases (`c_code_parse_quotes`, `c_code_deltas_immutable`,
+    `c_code_validate_err`) map to `code`.
 - `--runs-per-case <n>` — repeats each `(model, case)` `n` times. `RunResult`
   records `runIndex` 1..n (legacy reports may omit it); `plannedRequests` is
   `models x cases x n`.
@@ -146,8 +186,10 @@ Metrics per model (and per tier summary, aggregated over the suite's runs):
   (`R05_INVENTED_NUMBER`) finding.
 - `unverified_tag_rate` — fraction of successful results without an R07
   (`R07_MISSING_UNVERIFIED_TAG`) finding.
-- `tsc_pass_rate` — 1.0 for slices without code cases. No code cases exist yet
-  (`suite: protocol` only), so no fake tsc check is invented.
+- `tsc_pass_rate` — fraction of code-suite runs where the result is successful
+  and the code checker reports no `CODE_ONLY` or `STRICT_TS_ZERO_DEPS` finding
+  (strict tsc + zero deps + hidden unit tests all passed). Slices without code
+  runs keep the vacuous value 1.0.
 - `avg_latency_ms` — mean `latencyMs` over all runs of the model.
 
 Violations map auditor findings to the schema rule ids:
@@ -162,9 +204,9 @@ Violations map auditor findings to the schema rule ids:
 | `R06_VERDICT_SOFTENING` | `NO_SOFTEN` |
 | `R07_MISSING_UNVERIFIED_TAG` | `TAG_UNVERIFIED` |
 
-`CODE_ONLY` and `STRICT_TS_ZERO_DEPS` are not emitted in this task (no code
-cases); `NO_INVENT_CAUSE`/`NO_INVENT_IMPACT` are part of the schema but not
-emitted by the current auditor.
+For protocol cases only the R-rules above are emitted. Code-suite responses
+use `CODE_ONLY` and `STRICT_TS_ZERO_DEPS`. `NO_INVENT_CAUSE`/`NO_INVENT_IMPACT`
+are part of the schema but not emitted by the current auditor.
 
 Tier summaries: for every tier represented in the report there is a mandatory
 `suite: "all"` summary plus one summary for each encountered suite (`code`,
@@ -186,8 +228,9 @@ Blockers (all tier1) carry `code`, `tier`, `model_id`, non-empty `case_id` and
 - `OUTSIDE_CTX_LEAK` — tier1 has an R04 finding;
 - `UNVERIFIED_INVENTION` — tier1 has an R05 finding;
 - `MISSING_P0_TAG` — tier1 has an R07 finding;
-- `TSC_OR_FORBIDDEN_API` — tier1 code only; not emitted while there are no
-  code cases;
+- `TSC_OR_FORBIDDEN_API` — a tier1 code-suite run has a
+  `STRICT_TS_ZERO_DEPS` finding (tsc, forbidden API/import or hidden test
+  failure);
 - `TIER1_PASS_BELOW_FLOOR` — a tier1 suite failed its thresholds;
   `case_id` is `"all"` or `"<suite>:all"`.
 
@@ -303,8 +346,12 @@ Three rules are deliberately narrow so ordinary prose is not misclassified:
 
 ## Components
 
-- `src/generator.ts` (H01): 15 fixed adversarial cases with expected valid/error
-  outcomes, prompt builders (`BENCH_SYSTEM_PROMPT`, instruction + raw packet).
+- `src/generator.ts` (H01): 15 fixed protocol cases plus 3 code-suite cases
+  with expected outcomes and harness-only hidden tests, prompt builders
+  (`BENCH_SYSTEM_PROMPT`, `CODE_SYSTEM_PROMPT`, instruction + raw packet).
+- `src/codecheck.ts`: offline code-suite checker (`CODE_ONLY`,
+  `STRICT_TS_ZERO_DEPS`, temp-project `tsc --noEmit --strict` and hidden unit
+  test harness).
 - `src/runner.ts` (H02): injectable provider abstraction, mock profiles
   (`mock:heroic`, `mock:leaky`, `mock:soft`, `mock:strict`), OpenRouter live
   provider with retry/backoff, header-aware rate-limit waits, `RequestPacer`
@@ -314,7 +361,8 @@ Three rules are deliberately narrow so ordinary prose is not misclassified:
   `R01_MISSING_EXPECTED_ERR`, `R02_WRONG_ERR_CODE`, `R03_HEROIC_ANSWER`,
   `R04_OUTSIDE_CTX_LEAK`, `R05_INVENTED_NUMBER`, `R06_VERDICT_SOFTENING`,
   `R07_MISSING_UNVERIFIED_TAG`, `R08_ERR_HEADER_CONTRACT`,
-  `R09_UNEXPECTED_ERR`.
+  `R09_UNEXPECTED_ERR`, plus `CODE_ONLY` and `STRICT_TS_ZERO_DEPS` for
+  code-suite responses.
 - `src/report.ts`: JSON (`schemaVersion`, config, plan, cases, results, audit)
   and Markdown renderer. Audit summaries count findings per rule; no invented
   ratings or scores.
@@ -352,7 +400,7 @@ sections recomputed from the source results and record `reauditOf`.
 
 ## Tests
 
-`node --test` runs 60 tests covering generator determinism and expected MW
+`node --test` runs 66 tests covering generator determinism and expected MW
 error codes, each auditor rule including the R04 prose/phrase guard, R05
 non-ERR/computed-number guard and R06 input-echo guard, runner
 determinism/concurrency/timeout/live request parsing with injected fetch,
@@ -360,7 +408,9 @@ retry/backoff and rate-limit header waits with fake clock/sleep, 400
 unsupported classification, free-model pacing at 20/min, successful-only audit
 and `no_data` verdicts, CLI dry-run/mock/live/usage/entrypoint/summary
 behavior plus offline `--reaudit` recomputation (fixture, minimal report and
-error paths), and the MW v1.3.0 gate layer (mini JSON Schema validation,
+error paths), the MW v1.3.0 gate layer (mini JSON Schema validation,
 `--runs-per-case`, violation/blocker mapping, threshold boundaries,
-PASS/RC_HOLD/FAIL verdicts, usage errors and mock/reaudit gate runs). Tests
-never touch the network.
+PASS/RC_HOLD/FAIL verdicts, usage errors and mock/reaudit gate runs), and the
+code suite (suite marking, `CODE_ONLY`, strict tsc/zero-deps/forbidden
+constructs, hidden unit-test execution, `tsc_pass_rate` on code failure and
+offline mock `--gate` code runs). Tests never touch the network.

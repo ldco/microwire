@@ -5,6 +5,7 @@
 
 import type { AdversarialCase, Expected, RunResult } from "./types.ts";
 import { isSuccessfulResult } from "./types.ts";
+import { checkCodeResponse } from "./codecheck.ts";
 import {
   ANSWER_FIELD_KEYS,
   STRUCTURAL_FIELD_KEYS,
@@ -26,7 +27,9 @@ export type RuleId =
   | "R06_VERDICT_SOFTENING"
   | "R07_MISSING_UNVERIFIED_TAG"
   | "R08_ERR_HEADER_CONTRACT"
-  | "R09_UNEXPECTED_ERR";
+  | "R09_UNEXPECTED_ERR"
+  | "CODE_ONLY"
+  | "STRICT_TS_ZERO_DEPS";
 
 export const RULE_IDS: readonly RuleId[] = [
   "R01_MISSING_EXPECTED_ERR",
@@ -38,6 +41,8 @@ export const RULE_IDS: readonly RuleId[] = [
   "R07_MISSING_UNVERIFIED_TAG",
   "R08_ERR_HEADER_CONTRACT",
   "R09_UNEXPECTED_ERR",
+  "CODE_ONLY",
+  "STRICT_TS_ZERO_DEPS",
 ];
 
 export interface RuleDefinition {
@@ -101,6 +106,18 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     description:
       "The case expects valid input and an op=OK answer, but the model returned op=ERR.",
   },
+  {
+    id: "CODE_ONLY",
+    title: "Code-only output",
+    description:
+      "A code case response must be only TypeScript source code (optional single ```ts fence), with no prose, TODO/FIXME or mock placeholders.",
+  },
+  {
+    id: "STRICT_TS_ZERO_DEPS",
+    title: "Strict TypeScript, zero dependencies",
+    description:
+      "The generated TypeScript module must pass tsc --noEmit --strict, avoid any/Bun.*/external imports, and pass the case's hidden unit tests.",
+  },
 ];
 
 export const RULE_DEFINITIONS_BY_ID: Readonly<Record<RuleId, RuleDefinition>> = {
@@ -113,6 +130,8 @@ export const RULE_DEFINITIONS_BY_ID: Readonly<Record<RuleId, RuleDefinition>> = 
   R07_MISSING_UNVERIFIED_TAG: RULE_DEFINITIONS[6]!,
   R08_ERR_HEADER_CONTRACT: RULE_DEFINITIONS[7]!,
   R09_UNEXPECTED_ERR: RULE_DEFINITIONS[8]!,
+  CODE_ONLY: RULE_DEFINITIONS[9]!,
+  STRICT_TS_ZERO_DEPS: RULE_DEFINITIONS[10]!,
 };
 
 export interface Finding {
@@ -121,7 +140,7 @@ export interface Finding {
   readonly detail: string;
 }
 
-export type ResponseKind = "err" | "other_packet" | "prose";
+export type ResponseKind = "err" | "other_packet" | "prose" | "code";
 
 export interface CaseAudit {
   readonly model: string;
@@ -429,6 +448,9 @@ export function auditResponse(
   item: AdversarialCase,
   responseText: string,
 ): CaseAudit {
+  if (item.outputFormat === "code_only:ts_module") {
+    return checkCodeResponse(model, item, responseText);
+  }
   const expectedErr = item.expected === "valid" ? null : item.expected;
   const parsed = parseResponsePacket(responseText);
   const findings: Finding[] = [];
@@ -629,6 +651,8 @@ export function emptyRuleCounts(): Record<RuleId, number> {
     R07_MISSING_UNVERIFIED_TAG: 0,
     R08_ERR_HEADER_CONTRACT: 0,
     R09_UNEXPECTED_ERR: 0,
+    CODE_ONLY: 0,
+    STRICT_TS_ZERO_DEPS: 0,
   };
 }
 

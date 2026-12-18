@@ -53,6 +53,23 @@ declare module "node:fs/promises" {
   ): Promise<void>;
 }
 
+declare module "node:fs" {
+  export function mkdirSync(
+    path: string,
+    options?: { recursive?: boolean },
+  ): string | undefined;
+  export function mkdtempSync(prefix: string): string;
+  export function writeFileSync(
+    path: string,
+    data: string,
+    encoding?: string,
+  ): void;
+  export function rmSync(
+    path: string,
+    options?: { recursive?: boolean; force?: boolean },
+  ): void;
+}
+
 declare module "node:os" {
   export function tmpdir(): string;
 }
@@ -62,6 +79,24 @@ declare module "node:fs/promises" {
 }
 
 declare module "node:child_process" {
+  export interface SpawnSyncOptions {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    timeout?: number;
+    encoding?: string;
+  }
+  export interface SpawnSyncReturns {
+    status: number | null;
+    stdout: string;
+    stderr: string;
+    error?: (Error & { code?: string | number }) | undefined;
+    signal?: string | null;
+  }
+  export function spawnSync(
+    file: string,
+    args: readonly string[],
+    options?: SpawnSyncOptions,
+  ): SpawnSyncReturns;
   export interface ExecFileOptions {
     cwd?: string;
     env?: Record<string, string | undefined>;
