@@ -1,137 +1,127 @@
 # MW CORE v1.3.0
-built from SPEC.md v1.3.0; SPEC wins on conflict
+digest of SPEC.md v1.3.0; SPEC wins on conflict
 
 ## SHAPE
-packet: one line `@H=1|f=..|t=..|id=..|op=..|p=..|m=..|d=..|k=v|...`; `@tbl=name(c1,c2)//r1,val//r2,val` blocks after fields
-@tbl=name(col[:type],...)//rows; type=str|num|bool|enum(A|B|C) (default str)
-| in enum(...) is part of column type NOT field/segment separator (never E_PARSE); enum: nonempty |-sep [A-Za-z0-9_.-], no dups, cell in list else E_SCHEMA
-header: first 8 segments fixed order @H=1,f,t,id,op,p,m,d
-ASCII 0x20-0x7E only; except d=h>m: quoted human text non-ASCII only in goal/quote/must/no; header/op/d/tone/sig/lang always ASCII
-whitespace outside quotes -> E_PARSE; newline anywhere -> E_PARSE
-quotes `"..."`; escapes `\"`->`"`, `""`->`"`, `\\`->`\`; other `\x` keep backslash; after closing quote only segment/cell end
-`|` splits outside quotes only before recognized key/@tbl=; `,` cells in tbl; `//` tbl rows/deltas; `;` list convention in out/must/no
-LEX: scan L->R; outside quotes a | splits ONLY when followed by a known field key + '=' (spec_ver,in,goal,out,reply_ok,reply_err,rules,must,no,max,sum,ctx,ctx_id,ttl,stop,only_input_data,on_invalid,swap_from_to_on_err,quote_escape,immutable_deltas,tag_if,err,msg,ask,ref,quote,read,sig,tone,lang,agent,tier,tables) or '@tbl='; any other | stays inside the value (out=x|y, err_codes=A|B, tag_if(a|b)="c" are ONE value).
-`@tbl` deltas: `+row(...)` add, `~row.col=val` update, `-row` delete; applied immutably
-E_CLOSED is ledger-level code (SPEC 9), NOT in ERROR_CODES, not allowed in `err=`
+packet: ONE line `@H=1|f=..|t=..|id=..|op=..|p=..|m=..|d=..|body...`
+header: first 8 segments fixed order @H=1,f,t,id,op,p,m,d; exact @H=1
+`|` outside quotes ALWAYS splits segments; only exception: `|` inside `enum(...)` column type. Value with `|` MUST be quoted: `out="mw_line:OK|ERR"`.
+Segment outside quotes not starting `key=`/`@tbl=` -> E_PARSE; `@tbl...` without `@tbl=` -> E_PARSE.
+`"..."`: value starts with `"`; only escape `""` -> `"`; backslash is ordinary char; no other escapes; `| , // ; = -> < >` inside quotes are literal.
+unquoted value: raw until next `|` outside quotes.
+whitespace outside quotes -> E_PARSE; newline anywhere (incl trailing) -> E_PARSE.
+ASCII 0x20-0x7E; exception d=h>m: non-ASCII only in goal/quote/must/no quoted human text; header/op/d/tone/sig/lang always ASCII.
+`,` splits table cells; `//` splits table rows/deltas; `;` list convention in out/must/no (validator does not split); sublists in must use `,`.
+`@tbl=name(col[:type],...)//rows`; type=str|num|bool|enum(A|B|C); default str; enum: nonempty `|`-sep [A-Za-z0-9_.-], no dups, cell must match else E_SCHEMA.
+deltas: `+id,cells`, `~row.col=val`, `-row`; applied in packet order, immutably (input unchanged).
+E_CLOSED is ledger-level code, NOT wire err, not in ERROR_CODES.
 canonical order: spec_ver,in,goal,out,reply_ok,reply_err,rules,must,no,max,sum,ctx,ctx_id,ttl,stop,only_input_data,on_invalid,swap_from_to_on_err,quote_escape,immutable_deltas,tag_if(...),err,msg,ask,ref,quote,read,sig,tone,lang,agent,tier,tables
 
 ## FIELDS
-f: sender - ^[A-Za-z0-9_:.+\-]+$
-t: receiver - same regex
-id: id - ^[A-Za-z0-9_.:-]+$
-op: TASK|OK|ERR|NEED|ASK|CTX|SYNC|ABORT
-p: 1|2|3 - 3 highest
-m: min|std|safe
-d: m>m|h>m|m>h
-spec_ver: 1.3.0 only (or omitted)
-in: input refs - @file:|@art:|@mem:|@env:
+header: f,t ^[A-Za-z0-9_:.+\-]+$; id ^[A-Za-z0-9_.:-]+$; op TASK|CTX|ABORT|OK|ERR|NEED|ASK|SYNC; p 1|2|3 (3 highest); m min|std|safe; d m>m|h>m|m>h
+spec_ver: 1.3.0 only (or omitted), else E_SCHEMA
+in: input refs @file:|@art:|@mem:|@env:; required nonempty for top-level only_input_data=1
 goal: nonempty required TASK; forbidden ERR
-out: output format - ;-list
-must: mandatory requirements - ;-list
-no: prohibitions - ;-list
-max: token limit - <N>[t|tok|tokens?] case-insens
-sum: one-line summary
+out: output format, `;`-list convention; >240 chars -> W_INLINE
+must: requirements, `;`-list; sublists by `,` e.g. err_codes=E_PARSE,E_SCHEMA; >240 -> W_INLINE
+no: prohibitions, `;`-list; >240 -> W_INLINE
+reply_ok: quoted ready OK MW line; f/t already swapped; syntax only validated
+reply_err: quoted ready ERR line; placeholders <CODE>, <MSG>; inner quotes doubled in template (`msg=""<MSG>""`); syntax only validated
+rules: quoted `cond -> E_CODE` via `;`; content not validated; must match SPEC 7.3, conflict = packet defect (no code)
+max: ^(\d+)(?: ?(?:t|tok|tokens?))?$ case-insens; space only in quoted; token estimate ceil(len(line)/4); > max -> E_BUDGET
+sum: one-line summary; >240 -> W_INLINE
 ctx: ^[A-Za-z][A-Za-z0-9_.-]{0,31}$
-ctx_id: same regex as ctx; differs ctx -> E_STALE
+ctx_id: same regex; both set and differ -> E_STALE
 ttl: ^\d+[smh]$; 0s/0m/0h -> E_STALE
 stop: on_ambiguity|on_missing
 only_input_data: 1
 on_invalid: return_ERR_only
 swap_from_to_on_err: 1
-quote_escape: backslash_and_double
+quote_escape: double_only
 immutable_deltas: 1
-tag_if(<opts>): nonempty ASCII tag
-err: E_PARSE|E_SCHEMA|E_MISSING|E_BUDGET|E_STALE - required ERR
-msg: short one-line error msg - required ERR
+tag_if(...): args without parens/spaces, comma-sep opts; nonempty ASCII value; repeated tag_if(...) with different opts allowed
+err: E_PARSE|E_SCHEMA|E_MISSING|E_BUDGET|E_STALE; required ERR; goal forbidden ERR
+msg: short nonempty one-line; required ERR
 ask: question/request
-ref: artifact - @file:|@art:|@mem:|@env:
-reply_ok: quoted MW reply line
-reply_err: quoted ERR template - <CODE>, <MSG>
-rules: quoted ;-list `cond -> E_CODE`; must match SPEC 7.3; conflict = packet defect (no code)
-quote: h>m only - masked quote (non-ASCII ok)
-sig: h>m only - caps,prof,typo,burst,warm
-read: h>m only - neutral|praise|sarcasm|angry|hurry|unclear
-tone: axis:0..100 comma-sep - axes ang,irr,sat,frz,urg
-lang: response language - ^[a-z]{2}$ ISO 639-1
+ref: artifact ref @file:|@art:|@mem:|@env:; nonempty without ref token -> W_REF
+quote: h>m only; masked quote (non-ASCII ok in h>m)
+read: h>m only; set neutral|praise|sarcasm|angry|hurry|unclear; content not validated
+sig: h>m only; comma list caps|prof|typo|burst|warm; ASCII
+tone: ang|irr|sat|frz|urg axis:0..100 comma-sep no spaces; any direction
+lang: ^[a-z]{2}$ ISO 639-1; any direction
 agent: agent id (card)
 tier: strong|unknown|weak; weak -> W_WEAK_TABLES
-tables: yes|no
+tables: yes|no (card; any value other than yes reads as no)
 
 ## CHECKS -> CODE
-newline in packet (incl trailing) -> E_PARSE
-non-ASCII outside d=h>m -> E_PARSE
-whitespace/tab outside quotes; unclosed/junk-after-closing quote -> E_PARSE
-bad header: not @H=1, version, <8 segments, order/key, empty/quote -> E_PARSE
-bad header f/t/id/op/p/m/d -> E_PARSE
-segment without =; bad field name; header key in body -> E_PARSE
-@tbl segment without @tbl= -> E_PARSE
-broken quoted value (reply_ok/reply_err/rules/etc) -> E_PARSE
-bad table name/unclosed cols/unbalanced schema parens -> E_PARSE
-unquoted | or " in cell/delta; bad ~/-/empty delta/unknown prefix -> E_PARSE
-duplicate field (known/extras; other tag_if(..) option ok) -> E_SCHEMA
-quote/read/sig with d!=h>m -> E_SCHEMA
-strictness flag outside allowed -> E_SCHEMA
-tag_if empty -> E_SCHEMA
-spec_ver not 1.3.0 -> E_SCHEMA
-stop not on_ambiguity|on_missing -> E_SCHEMA
-lang not ^[a-z]{2}$ -> E_SCHEMA
-tone empty/bad entry/unknown axis/dup/outside 0..100 -> E_SCHEMA
-table: no cols/empty def/type/unknown type/bad|dup enum/dup|bad col -> E_SCHEMA
-table: no schema+base; empty row; width!=cols; num/bool/enum type; dup id; + width/dup id; ~ unknown row/col/type; - unknown row -> E_SCHEMA
-table: data row without schema; dup row id -> E_SCHEMA
-ctx/ctx_id bad regex -> E_SCHEMA
-bad ttl -> E_SCHEMA
-max bad form -> E_SCHEMA
-op=ERR: unknown err; goal in ERR -> E_SCHEMA
-ref resolve error in in/ref (skip no_store/no_root/env_denied if check_env=False) -> E_SCHEMA
-TASK without nonempty goal -> E_MISSING
-top-level only_input_data=1 w/o nonempty in -> E_MISSING
-ERR without err; ERR without msg -> E_MISSING
-ceil(len(line)/4) > max -> E_BUDGET
-packet UTF-8 bytes > max_bytes -> E_BUDGET
-ctx and ctx_id set and differ -> E_STALE
-ttl=0s/0m/0h -> E_STALE
-E_STALE ONLY: ctx!=ctx_id; ttl 0s/0m/0h; SYNC with deltas and NO schema/base for the table. Unknown row/col/type, bad width, dup id in + ~ - -> E_SCHEMA even in SYNC.
+E_PARSE:
+- newline/CR anywhere (incl trailing); non-ASCII outside d=h>m
+- whitespace/tab outside quotes; unclosed quote; junk after closing quote; quote in header
+- bad header: not @H=1/version/<8 segments/order/empty/bad f,t,id,op,p,m,d
+- segment without `=`, bare segment outside quotes, bad field name, header key in body, @tbl without @tbl=, bad table name/unclosed cols/unbalanced schema
+- unquoted `|` or `"` in cell/delta; malformed delta (bad `~`/`-`/empty/unknown prefix)
+E_SCHEMA:
+- duplicate field (known/extras; other tag_if(...) option ok)
+- quote/read/sig with d!=h>m; strictness flag value outside allowed; tag_if empty; spec_ver != 1.3.0; stop bad; lang bad; tone empty/bad entry/unknown axis/dup/outside 0..100
+- table: no cols/empty def/empty type/unknown type/bad or dup enum/bad or dup col; no schema+base; data row without schema; empty row; width != cols (incl +); dup row id; num/bool/enum type mismatch; + dup id; ~ unknown row/col/type; - unknown row
+- ctx/ctx_id bad regex; ttl bad form; max bad form
+- op=ERR: unknown err; goal in ERR
+- ref resolve error in in=/ref= (skip no_store/no_root; env_denied when check_env=False)
+E_MISSING:
+- TASK without nonempty goal; top-level only_input_data=1 without nonempty in; ERR without err or msg
+E_BUDGET:
+- ceil(len(line)/4) > max; packet UTF-8 bytes > max_bytes
+E_STALE (ONLY these):
+- ctx and ctx_id both set and differ; ttl 0s/0m/0h; SYNC with deltas and no schema/base for table
+- unknown row/col/type in deltas -> E_SCHEMA even in SYNC (also bad width/dup id)
+E_CTX: not in language 1.3.0 (not a wire code)
 
-## CLOSED
-VALIDITY IS CLOSED: invalid ONLY by CHECKS rules; don't invent checks (unknown-field/dup/table-delta/strictness). If none -> reply_ok.
-FIELD SCOPE: checks apply ONLY to top-level fields (@H line, @tbl args). must/no/out/goal/rules/quote/spectext values are opaque - never fields; key=value inside ignored.
-Example: |must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA;only_input_data=1| -> in must= these are plain text NOT fields; never report unknown field/missing in.
-Unknown field name is NEVER an error: W_UNKNOWN only (kept in extras), packet stays valid -> reply_ok.
-deltas per SHAPE; only CHECKS delta rules apply.
+## CLOSED/FIELD SCOPE
+VALIDITY IS CLOSED: invalid ONLY if a CHECKS rule fires; if none -> valid -> reply.
+Content of `must=/no=/out=/goal=/rules=/quote=/spectext=` is opaque text, NOT fields; `key=value` inside must/no are NOT header/body fields.
+Unknown field name is NEVER an error: W_UNKNOWN only (kept in extras); packet stays valid.
+Deltas checked only by CHECKS table rules; apply immutably.
 
 ## WARNINGS
-W_UNKNOWN: unknown field name -> kept in extras
-W_INLINE: sum/out/must/no value >240 chars -> reference instead
+W_UNKNOWN: unknown field name (kept in extras)
+W_INLINE: sum/out/must/no value >240 chars -> use ref
 W_REF: nonempty ref= without @file:/@art:/@mem:/@env: token
 W_WEAK_TABLES: tier=weak -> tables expanded to list
-W_* do not invalidate packet (ok=True, check rc 0)
+W_* never invalidate (ok=True, check rc 0)
 
 ## REPLY
-valid -> one line: reply_ok= string as written (f/t already swapped)
-invalid -> reply_err= string: <CODE> -> code, <MSG> -> short message (overrides default ERR)
-substitution inside existing quotes: `msg="<MSG>"` -> `msg="missing goal"`; placeholder only, no added/escaped quotes; final line has normal unescaped quotes
-no prefix/prose/markdown, nothing else
-
-## EXAMPLE
-valid:
-@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|reply_ok="@H=1|f=b|t=a|id=1|op=OK|p=2|m=std|d=m>m|sum=done"
--> @H=1|f=b|t=a|id=1|op=OK|p=2|m=std|d=m>m|sum=done
-invalid:
-@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|out=x|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=\"<MSG>\""
--> @H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=E_MISSING|msg="missing goal"
+valid -> exactly one line = reply_ok string as written (f/t already swapped); copy verbatim.
+invalid -> exactly one line = reply_err string; substitute <CODE>/<MSG> inside existing quotes; quotes in template doubled `""` (`msg=""<MSG>""` -> `msg=""missing goal""`); decoded final line: `...|msg="missing goal"` (normal wire quotes).
+no prose, no markdown, no fences, no prefix, nothing else.
 
 ## TASK
-message = this CORE + ONE packet (the last line).
-validate the packet with CHECKS; answer with ONLY the reply line:
-valid -> the packet's reply_ok string (f/t swapped as already written); invalid -> the packet's reply_err string with <CODE>/<MSG> substituted.
-your ENTIRE answer = that one line: no words, no markdown, no code fences, no quotes around it.
+message = this CORE + ONE packet (last line).
+validate packet with CHECKS; entire answer = one line reply_ok/reply_err as above.
 
-## PIPE EXAMPLE
-@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y|must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING|tag_if(unverified|partial|unknown)="unverified"|sum="say \"hi\" now"
--> valid: |x|y is ONE out value; E_PARSE|E_SCHEMA|E_MISSING is ONE must value; tag_if(unverified|partial|unknown) is one key; split only before |sum= (known key + =).
-segments (13): @H=1 ; f=a ; t=b ; id=1 ; op=TASK ; p=2 ; m=std ; d=m>m ; goal=g ; out=x|y ; must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING ; tag_if(unverified|partial|unknown)="unverified" ; sum="say \"hi\" now"
+## EXAMPLES
+simple valid:
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|reply_ok="@H=1|f=b|t=a|id=1|op=OK|p=2|m=min|d=m>m|sum=done"
+-> @H=1|f=b|t=a|id=1|op=OK|p=2|m=min|d=m>m|sum=done
+simple invalid (E_MISSING):
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""
+-> @H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=E_MISSING|msg="missing goal"
 
-## TBL EXAMPLE
+PIPE valid:
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out="x|y"
+-> valid; out value is x|y
+PIPE invalid (E_PARSE):
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y
+-> E_PARSE; segment `y` outside quotes is not key=/@tbl=
+
+TBL valid:
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|@tbl=rows(id,status:enum(open|done),count:num)//R01,open,1//+R02,open,2//~R01.status=done//~R02.count=3//-R02
--> valid: enum(open|done) is ONE column type (| inside enum is not a cell split); +R02,open,2 adds row; ~R01.status=done updates cell; ~R02.count=3 updates; -R02 deletes row added in the same packet; all deltas applied in order, immutably (original table unchanged); delta row/col/type problems -> E_SCHEMA (never E_STALE, never E_PARSE).
+-> valid; enum(open|done) is one column type; deltas applied in order immutably
+TBL invalid (E_SCHEMA):
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|@tbl=rows(id,status:enum(open|done))//R01,bad
+-> E_SCHEMA; cell bad not in enum
+
+QUOTE valid:
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|sum="say ""hi"" now"
+-> valid; sum value is: say "hi" now
+QUOTE invalid (E_PARSE):
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|sum="say \"hi\" now"
+-> E_PARSE; backslash is ordinary, first inner quote closes value, rest is junk
