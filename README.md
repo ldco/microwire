@@ -4,8 +4,9 @@
 
 <h1 align="center">Microwire</h1>
 
-<p align="center"><b>MW v1.3.0</b> — a working language for LLMs.<br>
-Рабочий язык для LLM.</p>
+<p align="center"><b>MW v1.3.0</b> (draft — not released yet; released version: <b>1.2.1</b>) — a working language for LLMs.<br>
+Рабочий язык для LLM.<br>
+Черновик 1.3.0 ещё не выпущен; выпущенная версия — 1.2.1.</p>
 
 ---
 
@@ -20,9 +21,10 @@ prompt, no English wrapper, no explanatory instructions — reads it as code and
 the contract and the bans, `max=` is the response budget. A packet that breaks the rules is
 answered with `op=ERR` only: no partial parse, no heroic guessing.
 
-Canon: [`docs/SPEC.md`](docs/SPEC.md) · MW v1.3.0, version string in `VERSION` and
-`microwire/types.py`. Packets with `spec_ver=1.3.0` are current; `spec_ver=1.2.1` is still
-accepted.
+Canon: [`docs/SPEC.md`](docs/SPEC.md) · version string in `VERSION` and `microwire/types.py`.
+**Released spec: 1.2.1. 1.3.0 is the draft in release preparation** — not released; it ships only
+when the release gate passes on raw packets. Draft packets use `spec_ver=1.3.0`; `spec_ver=1.2.1`
+stays accepted.
 
 ### Header
 
@@ -154,8 +156,9 @@ Human input (`h>m`):
 
 ### Status
 
-MW v1.3.0 is in release preparation: the release gate is defined in
-`bench/openrouter/gates.v130.json` and stays red until the thresholds are met on raw packets.
+**Released spec: MW v1.2.1.** MW v1.3.0 is an unreleased draft in preparation: its release gate
+is defined in `bench/openrouter/gates.v130.json` and stays red until the thresholds are met on
+raw packets; 1.3.0 ships only after that.
 
 ---
 
@@ -170,8 +173,10 @@ Microwire — плоский однострочный текстовый язы�
 контракт и запреты, `max=` — бюджет ответа. Нарушенный пакет отклоняется: возвращается только
 `op=ERR`, без частичного разбора и «героических догадок».
 
-Канон: [`docs/SPEC.md`](docs/SPEC.md) · MW v1.3.0 (строка версии — в `VERSION` и
-`microwire/types.py`); `spec_ver=1.3.0` — текущий, `spec_ver=1.2.1` ещё принимается.
+Канон: [`docs/SPEC.md`](docs/SPEC.md) · строка версии — в `VERSION` и `microwire/types.py`.
+Выпущенная спецификация — **1.2.1**; **1.3.0** — черновик в подготовке к релизу (не выпущена,
+выйдет после гейта на сыром пакете); в черновике `spec_ver=1.3.0`, `spec_ver=1.2.1` ещё
+принимается.
 
 Заголовок, синтаксис, поля, таблицы, дельты и коды ошибок — как в английской части: одна
 строка без переносов; разделители `| = ; , //`; кавычки `"..."` с экранированием `\"` и `""`
@@ -185,8 +190,8 @@ ISO 639-1, две строчные латинские буквы); `read=`/`quot
 `ctx_id=` — на `contextId`; JSON-RPC, Agent Card, streaming/push отсутствуют.
 
 Состав репозитория — как в английской части; движок `microwire/` (Python, stdlib), тесты
-`tests/`, примеры `examples/`, бенч и гейт v1.3.0 — `bench/openrouter/`. Статус: MW v1.3.0
-готовится к релизу — гейт `bench/openrouter/gates.v130.json` красный, пока пороги не взяты на
+`tests/`, примеры `examples/`, бенч и гейт v1.3.0 — `bench/openrouter/`. Статус: **выпущена 1.2.1**;
+1.3.0 — черновик, гейт `bench/openrouter/gates.v130.json` красный, пока пороги не взяты на
 сыром пакете.
 
 ## License / Лицензия
