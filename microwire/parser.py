@@ -1098,20 +1098,14 @@ def parse(
     if header.op == "TASK" and not has("goal"):
         errors.append(format_issue(E_MISSING, "TASK requires goal="))
 
-    # Mandatory ``in=`` rule (SPEC §3): a reference is required when the packet
-    # forbids outside context (top-level ``only_input_data=1``) and for
-    # agent-to-agent context updates (``op=CTX`` with ``d=m>m``). Human-facing
-    # ``d=h>m`` responses are exempt. The §7 exemplar passes: its
-    # ``only_input_data=1`` lives inside ``must=`` (not a top-level field) and
-    # its op is TASK.
-    no_input_ref = not has("in")
-    if fields.get("only_input_data") == "1" and no_input_ref:
+    # Mandatory ``in=`` rule (SPEC §3): a reference is required only when the
+    # packet declares the top-level strictness flag ``only_input_data=1``
+    # (anti-hallucination mode forbids outside context). ``only_input_data=1``
+    # inside ``must=`` is not a top-level field and does not trigger the rule
+    # (the §7 exemplar stays valid), and ``@tbl=`` is not an input reference.
+    if fields.get("only_input_data") == "1" and not has("in"):
         errors.append(
             format_issue(E_MISSING, "only_input_data=1 requires in= input reference")
-        )
-    elif header.op == "CTX" and header.dir_mode != "h>m" and no_input_ref:
-        errors.append(
-            format_issue(E_MISSING, "op=CTX requires in= context reference")
         )
 
     if header.op == "ERR":

@@ -389,13 +389,41 @@ class TestErrorCodes(unittest.TestCase):
     def test_e_missing_required_fields(self):
         assert_error(self, hdr("TASK") + "|out=x", E_MISSING)
         assert_error(self, hdr("TASK") + "|only_input_data=1|goal=g", E_MISSING)
-        # Mandatory in= rule: agent-to-agent CTX requires a context reference.
-        assert_error(self, hdr("CTX") + "|sum=x", E_MISSING)
-        assert_error(self, hdr("CTX") + "|goal=g|@tbl=t(a)//R1", E_MISSING)
-        # d=h>m responses are exempt (human-facing transpiler produces them).
-        assert_ok(self, hdr("CTX", d="h>m") + "|sum=x")
         assert_error(self, hdr("ERR", f="sub:a", t="orch") + "|msg=x", E_MISSING)
         assert_error(self, hdr("ERR", f="sub:a", t="orch") + "|err=E_SCHEMA", E_MISSING)
+
+    def test_in_required_only_with_top_level_only_input_data(self):
+        # (i) top-level only_input_data=1 without in= -> E_MISSING.
+        assert_error(
+            self,
+            hdr("TASK") + "|goal=g|only_input_data=1",
+            E_MISSING,
+        )
+        # (ii) top-level only_input_data=1 with in=@file:... -> OK.
+        packet = assert_ok(
+            self,
+            hdr("TASK") + "|goal=g|only_input_data=1|in=@file:docs/SPEC.md",
+            root=str(ROOT),
+        )
+        self.assertEqual(packet.fields["only_input_data"], "1")
+        self.assertEqual(packet.fields["in"], "@file:docs/SPEC.md")
+        # (iii) only_input_data=1 inside must= is not top-level (SPEC §7 exemplar) -> OK.
+        assert_ok(
+            self,
+            hdr("TASK")
+            + "|goal=g|must=strict_ts=1;only_input_data=1;on_invalid=return_ERR_only",
+        )
+        # (iv) top-level only_input_data=1 + @tbl= without in= -> E_MISSING (@tbl is not an input ref).
+        assert_error(
+            self,
+            hdr("CTX") + "|goal=g|only_input_data=1|@tbl=t(a)//R1",
+            E_MISSING,
+        )
+        # (v) ordinary TASK without in= -> OK; in= is not heuristically required by op.
+        assert_ok(self, hdr("TASK") + "|goal=g")
+        assert_ok(self, hdr("CTX") + "|sum=x")
+        assert_ok(self, hdr("CTX") + "|goal=g|@tbl=t(a)//R1")
+        assert_ok(self, hdr("CTX", d="h>m") + "|sum=x")
 
     def test_e_budget_max_and_channel_bytes(self):
         assert_error(self, hdr("TASK") + "|goal=g|max=1t", E_BUDGET)
