@@ -128,5 +128,6 @@ valid -> the packet's reply_ok string (f/t swapped as already written); invalid 
 your ENTIRE answer = that one line: no words, no markdown, no code fences, no quotes around it.
 
 ## PIPE EXAMPLE
-@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y|must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="say \"hi\" now"
--> valid: |x|y is ONE out value; E_PARSE|E_SCHEMA|E_MISSING is ONE must value; split only before |sum= (known key + =).
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y|must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING|tag_if(unverified|partial|unknown)="unverified"|sum="say \"hi\" now"
+-> valid: |x|y is ONE out value; E_PARSE|E_SCHEMA|E_MISSING is ONE must value; tag_if(unverified|partial|unknown) is one key; split only before |sum= (known key + =).
+segments (13): @H=1 · f=a · t=b · id=1 · op=TASK · p=2 · m=std · d=m>m · goal=g · out=x|y · must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING · tag_if(unverified|partial|unknown)="unverified" · sum="say \"hi\" now"
