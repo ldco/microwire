@@ -11,10 +11,11 @@
 
 ## English
 
-Microwire is a flat single-line text protocol for machine-to-machine work — code generation,
-motion graphics, specs, agent pipelines. It replaces ambiguous, emotional prose and heroic
-guessing with a strict contract: input, output shape, bans, error contract. Token economy
-follows from the format; it is not the point.
+Microwire is a flat single-line text protocol for three-way exchange: `h>m` (human → machine;
+transpiler input), `m>m` (agent → agent), and `m>h` (machine → human; answer rendered for a
+human) — code generation, motion graphics, specs, agent pipelines. It replaces ambiguous,
+emotional prose and heroic guessing with a strict contract: input, output shape, bans, error
+contract. Token economy follows from the format; it is not the point.
 
 Canon: [`docs/SPEC.md`](docs/SPEC.md) · MW v1.2.1, single standard, no profiles.
 
@@ -29,12 +30,12 @@ Canon: [`docs/SPEC.md`](docs/SPEC.md) · MW v1.2.1, single standard, no profiles
 - **Failure:** `half_parse` and `heroic_guess` are forbidden; a bad packet returns only `op=ERR`.
 
 ```text
-@H=1|f=<from>|t=<to>|id=<id>|op=<OP>|p=<1..3>|m=<min|std|safe>|d=<m>m|h>m>
+@H=1|f=<from>|t=<to>|id=<id>|op=<OP>|p=<1..3>|m=<min|std|safe>|d=<m>m|h>m|m>h>
 ```
 
 - `op` — `TASK CTX ABORT OK ERR NEED ASK SYNC`; `p` — priority, `3` is highest.
 - `m` — strictness: `min` strong model, `std` unknown/medium, `safe` weak (one task + explicit `must`/`no`).
-- `d` — direction: `m>m` agent–agent, `h>m` answer to human.
+- `d` — direction: `m>m` agent–agent · `h>m` human → machine (transpiler input) · `m>h` machine → human (answer to human; packet carries response format in `out=` and tone in `read=`/`tone=` for `h>m`).
 
 Optional fields (only when needed): `spec_ver`, `in` (`@file:`/`@art:`/`@mem:`, required for data
 over 150–200 tokens), `goal` (mandatory for `TASK`), `out`, `must`, `no`, `max`, `sum`,
@@ -97,8 +98,8 @@ Error reply:
 
 ## Русский
 
-Microwire — плоский однострочный протокол для работы машина-машина: генерация кода, motion
-graphics, спецификации, агентные пайплайны. Заменяет размытую прозу и «героические догадки»
+Microwire — плоский однострочный протокол для обмена в трёх направлениях: `h>m` (человек → машина, вход транспилятора), `m>m` (агент–агент) и `m>h` (машина → человек, ответ человеку): генерация кода, motion
+graphics, спецификации, агентные пайплайны. `out=` задаёт формат, язык и структуру выхода; пакеты `h>m` несут human-поля `read=`/`tone=` (реакция `read` и директивы тона). Заменяет размытую прозу и «героические догадки»
 жёстким контрактом (вход, формат выхода, запреты, контракт ошибки); экономия токенов — следствие,
 не цель. Канон: [`docs/SPEC.md`](docs/SPEC.md) (MW v1.2.1, единый стандарт).
 
