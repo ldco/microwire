@@ -34,17 +34,17 @@ ctx: ^[A-Za-z][A-Za-z0-9_.-]{0,31}$
 ctx_id: same regex as ctx; differs ctx -> E_STALE
 ttl: ^\d+[smh]$; 0s/0m/0h -> E_STALE
 stop: on_ambiguity|on_missing
-only_input_data: 1 - top-level w/o in -> E_MISSING
+only_input_data: 1
 on_invalid: return_ERR_only
 swap_from_to_on_err: 1
 quote_escape: backslash_and_double
 immutable_deltas: 1
-tag_if(<opts>): nonempty ASCII tag; empty -> E_SCHEMA
+tag_if(<opts>): nonempty ASCII tag
 err: E_PARSE|E_SCHEMA|E_MISSING|E_BUDGET|E_STALE - required ERR
 msg: short one-line error msg - required ERR
 ask: question/request
 ref: artifact - @file:|@art:|@mem:|@env:
-reply_ok: quoted MW reply line - f/t already swapped
+reply_ok: quoted MW reply line
 reply_err: quoted ERR template - <CODE>, <MSG>
 rules: quoted ;-list `cond -> E_CODE`; must match SPEC 7.3; conflict = packet defect (no code)
 quote: h>m only - masked quote (non-ASCII ok)
@@ -93,12 +93,14 @@ ttl=0s/0m/0h -> E_STALE
 E_STALE ONLY: ctx!=ctx_id; ttl 0s/0m/0h; SYNC with deltas and NO schema/base for the table. Unknown row/col/type, bad width, dup id in + ~ - -> E_SCHEMA even in SYNC.
 
 ## CLOSED
-VALIDITY IS CLOSED: invalid ONLY by CHECKS rules; no other grounds; don't invent checks (unknown-field/dup/table-delta/strictness). If none -> reply_ok.
+VALIDITY IS CLOSED: invalid ONLY by CHECKS rules; don't invent checks (unknown-field/dup/table-delta/strictness). If none -> reply_ok.
 FIELD SCOPE: checks apply ONLY to top-level fields (@H line, @tbl args). must/no/out/goal/rules/quote/spectext values are opaque - never fields; key=value inside ignored.
-`@tbl` deltas per SHAPE; only CHECKS delta rules apply.
+Example: |must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA;only_input_data=1| -> on_invalid/err_codes/only_input_data inside must= are plain text, NOT fields; never report unknown field or missing in for them.
+Unknown field name is NEVER an error: W_UNKNOWN only (kept in extras), packet stays valid -> reply_ok.
+deltas per SHAPE; only CHECKS delta rules apply.
 
 ## WARNINGS
-W_UNKNOWN: unknown field name -> kept in extras (packet stays valid)
+W_UNKNOWN: unknown field name -> kept in extras
 W_INLINE: sum/out/must/no value >240 chars -> reference instead
 W_REF: nonempty ref= without @file:/@art:/@mem:/@env: token
 W_WEAK_TABLES: tier=weak -> tables expanded to list
@@ -108,7 +110,7 @@ W_* do not invalidate packet (ok=True, check rc 0)
 valid -> one line: reply_ok= string as written (f/t already swapped)
 invalid -> reply_err= string: <CODE> -> code, <MSG> -> short message (overrides default ERR)
 substitution goes inside existing quotes: template `msg="<MSG>"` -> `msg="missing goal"`; substitute placeholder only, do not add/escape quotes; final line has normal unescaped quotes
-no prefix, no prose, no markdown, nothing else
+no prefix/prose/markdown, nothing else
 
 ## EXAMPLE
 valid:
