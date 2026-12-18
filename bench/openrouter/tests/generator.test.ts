@@ -190,6 +190,22 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
   }
 });
 
+test("generator: generated packets carry only spec_ver=1.3.0", () => {
+  for (const item of [
+    ...generateCases(),
+    ...generateTextCases(),
+    ...generateCodeCases(),
+  ]) {
+    assert.ok(
+      !item.packet.includes("spec_ver=1.2.1"),
+      `${item.id} carries spec_ver=1.2.1`,
+    );
+    for (const match of item.packet.matchAll(/(?:^|\|)spec_ver=([^|]*)/g)) {
+      assert.equal(match[1], "1.3.0", `${item.id} has non-1.3.0 spec_ver`);
+    }
+  }
+});
+
 test("generator: protocol packets omit rules= field", () => {
   const cases = generateCases();
   assert.equal(cases.length, 15);

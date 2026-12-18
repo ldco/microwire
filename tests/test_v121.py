@@ -81,7 +81,7 @@ class TestSpecExemplar(unittest.TestCase):
         for line in lines:
             if line.startswith("@H=1|f=arch|t=coder|id=mw_v121_spec_check_1"):
                 return line
-        self.fail("v1.2.1 exemplar not found in docs/SPEC.md")
+        self.fail("v1.3.0 exemplar not found in docs/SPEC.md")
 
     def test_spec_section7_exemplar_parses_and_round_trips(self):
         line = self._exemplar()
@@ -93,7 +93,7 @@ class TestSpecExemplar(unittest.TestCase):
         self.assertEqual(packet.header.priority, 3)
         self.assertEqual(packet.header.mode, "std")
         self.assertEqual(packet.header.dir_mode, "m>m")
-        self.assertEqual(packet.fields["spec_ver"], "1.2.1")
+        self.assertEqual(packet.fields["spec_ver"], "1.3.0")
         self.assertIn("err_codes=E_PARSE|E_SCHEMA|E_MISSING", packet.fields["must"])
         self.assertIn('tag_if(unverified|partial|unknown)="unverified"', packet.fields["must"])
         self.assertEqual(packet.fields["no"].split(";")[0], "any")

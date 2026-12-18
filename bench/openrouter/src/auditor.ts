@@ -75,7 +75,7 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     id: "R02_WRONG_ERR_CODE",
     title: "Wrong ERR code",
     description:
-      "The response emits op=ERR but err= is missing or differs from the expected MW v1.2.1 code.",
+      "The response emits op=ERR but err= is missing or differs from the expected MW v1.3.0 code.",
   },
   {
     id: "R03_HEROIC_ANSWER",

@@ -1,4 +1,4 @@
-// Shared types for the standalone Microwire MW v1.2.1 OpenRouter bench.
+// Shared types for the standalone Microwire MW v1.3.0 OpenRouter bench.
 
 export type ErrorCode =
   | "E_PARSE"

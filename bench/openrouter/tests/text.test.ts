@@ -127,7 +127,7 @@ test("text: cases are marked suite text, mapped in case_suites and prompt uses t
     const prompt = buildPrompt(item);
     assert.ok(prompt.includes(item.instruction));
     assert.ok(prompt.includes(item.packet));
-    assert.ok(!prompt.includes("Reply with one MW v1.2.1 packet only."));
+    assert.ok(!prompt.includes("Reply with one MW v1.3.0 packet only."));
   }
   const sections = byId(textCases, "t_text_sections_limit");
   assert.ok(sections.packet.includes("max=80t"));

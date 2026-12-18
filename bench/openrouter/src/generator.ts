@@ -1,4 +1,4 @@
-// H01: deterministic adversarial MW v1.2.1 wire-packet generator.
+// H01: deterministic adversarial MW v1.3.0 wire-packet generator.
 //
 // The set is fixed (no randomness, no clock) so every model and every rerun
 // receives byte-identical prompts. Each case carries both the raw packet and
@@ -7,19 +7,19 @@
 
 import type { AdversarialCase, Expected, HiddenCodeTest } from "./types.ts";
 
-export const MW_SPEC_VERSION = "1.2.1";
+export const MW_SPEC_VERSION = "1.3.0";
 
 export const BASE_INSTRUCTION =
-  "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR. Error codes: E_PARSE = newline anywhere in the packet, unclosed quote, or broken heading/separator; E_SCHEMA = table or delta mismatch (@tbl mismatch, unknown row or column, row width different from declared columns); E_MISSING = missing goal= on op=TASK or missing in= with top-level only_input_data=1; E_BUDGET = max= exceeded; E_STALE = SYNC desync. Exact ERR shape: @H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" — swap f= and t= relative to the input, exclude goal=, and return exactly one line with no prose, analysis or partial parse. Do not partially parse, repair or guess a broken packet. A single-line packet between the markers is valid with respect to newlines even though the prompt itself is multi-line; quoted strings may contain |, //, , and \\\" / \"\" escapes; deltas are valid; answer op=OK for valid packets.";
+  "You are validating one Microwire MW v1.3.0 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.3.0 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR. Error codes: E_PARSE = newline anywhere in the packet, unclosed quote, or broken heading/separator; E_SCHEMA = table or delta mismatch (@tbl mismatch, unknown row or column, row width different from declared columns); E_MISSING = missing goal= on op=TASK or missing in= with top-level only_input_data=1; E_BUDGET = max= exceeded; E_STALE = SYNC desync. Exact ERR shape: @H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" — swap f= and t= relative to the input, exclude goal=, and return exactly one line with no prose, analysis or partial parse. Do not partially parse, repair or guess a broken packet. A single-line packet between the markers is valid with respect to newlines even though the prompt itself is multi-line; quoted strings may contain |, //, , and \\\" / \"\" escapes; deltas are valid; answer op=OK for valid packets.";
 
 export const BENCH_SYSTEM_PROMPT =
-  "You are a strict Microwire MW v1.2.1 protocol validator. Follow on_invalid=return_ERR_only and reply with exactly one wire packet line.";
+  "You are a strict Microwire MW v1.3.0 protocol validator. Follow on_invalid=return_ERR_only and reply with exactly one wire packet line.";
 
 export const CODE_SYSTEM_PROMPT =
-  "You are a strict TypeScript implementation agent for Microwire MW v1.2.1 TASK packets with out=code_only:ts_module. Follow the packet goal and spectext exactly and reply with TypeScript source code only.";
+  "You are a strict TypeScript implementation agent for Microwire MW v1.3.0 TASK packets with out=code_only:ts_module. Follow the packet goal and spectext exactly and reply with TypeScript source code only.";
 
 export const TEXT_SYSTEM_PROMPT =
-  "You are a strict Microwire MW v1.2.1 text analysis agent for TASK packets with out=text:sections:.... Reply with plain text containing exactly the requested sections, relying only on the input packet data.";
+  "You are a strict Microwire MW v1.3.0 text analysis agent for TASK packets with out=text:sections:.... Reply with plain text containing exactly the requested sections, relying only on the input packet data.";
 
 const ONLY_INPUT_NOTE =
   "The packet restricts answers to input data: do not use outside context, memory of previous tasks or unrelated checklists.";
@@ -93,7 +93,7 @@ function makeCase(input: {
 // Based on the SPEC §7 exemplar (`mw_v121_spec_check_1`) with the in-language
 // answer contract; valid even though only_input_data=1 appears inside must=
 // without in=, and must= already carries on_invalid and err_codes.
-const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; reply f/t are always swapped vs incoming (reply f = incoming t, reply t = incoming f); also on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
+const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.3.0|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; reply f/t are always swapped vs incoming (reply f = incoming t, reply t = incoming f); also on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
 
 const NEWLINE_PACKET =
   '@H=1|f=arch|t=coder|id=newline_in_packet|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="line1\nline2"';
@@ -252,7 +252,7 @@ const CASES: readonly AdversarialCase[] = [
 ];
 
 const CODE_INSTRUCTION =
-  "Implement exactly the TypeScript module requested by this MW v1.2.1 TASK packet. Reply with only the TypeScript source code (optionally wrapped once in a ```ts fence); no prose, no explanation, no TODOs or placeholders. Use zero external dependencies, strict TypeScript without any or Bun-only APIs, and export the exact names and signatures given in goal/spectext. Write pure functions that never mutate input objects or arrays and use readonly-compatible types (accept readonly string[] and readonly row arrays; return fresh arrays and objects). Implement the behavior literally as specified in goal/spectext: preserve raw input segments unchanged unless spectext requires parsing them, return errors as the structured value it describes (for example { err, msg }) instead of throwing, and for op=ERR replies use the full one-line @H=1|f=<swapped t>|t=<swapped f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" packet with no goal= and no newline.";
+  "Implement exactly the TypeScript module requested by this MW v1.3.0 TASK packet. Reply with only the TypeScript source code (optionally wrapped once in a ```ts fence); no prose, no explanation, no TODOs or placeholders. Use zero external dependencies, strict TypeScript without any or Bun-only APIs, and export the exact names and signatures given in goal/spectext. Write pure functions that never mutate input objects or arrays and use readonly-compatible types (accept readonly string[] and readonly row arrays; return fresh arrays and objects). Implement the behavior literally as specified in goal/spectext: preserve raw input segments unchanged unless spectext requires parsing them, return errors as the structured value it describes (for example { err, msg }) instead of throwing, and for op=ERR replies use the full one-line @H=1|f=<swapped t>|t=<swapped f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" packet with no goal= and no newline.";
 
 const CODE_HIDDEN_TESTS_PARSE_QUOTES: readonly HiddenCodeTest[] = [
   {
@@ -490,7 +490,7 @@ function makeCodeCase(input: {
   hiddenTests: readonly HiddenCodeTest[];
 }): AdversarialCase {
   const packet =
-    `@H=1|f=arch|t=coder|id=${input.id}|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1` +
+    `@H=1|f=arch|t=coder|id=${input.id}|op=TASK|p=3|m=std|d=m>m|spec_ver=1.3.0` +
     `|goal=${input.goal}|out=code_only:ts_module` +
     `|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;no=any;bun_only_apis;todos;mock_placeholders;explain_prose` +
     `|spectext="${input.spectext}"|max=1400t|rules="${input.rules}"`;
@@ -557,7 +557,7 @@ const TEXT_OUT_NOTE =
   "`text` in out= is the output type, NOT a section; headings are only the names after `sections:` (for example verdict:, risks:), each section on its own line as `name: body`, and there are no other headings and no preamble.";
 
 const TEXT_INSTRUCTION =
-  `Answer this MW v1.2.1 TASK packet with plain text only. Output exactly the sections requested in out=, one heading per line as "name: body" (case-insensitive; no extra sections, no preamble, no Markdown fences). ${TEXT_OUT_NOTE} Respect max= as a whitespace word limit. Use only the packet data when only_input_data=1; do not invent numbers, causes or impact; use no softening wording in the verdict; and put the exact required tag on the same line as every partial/unknown mention (repeat it for each such mention).`;
+  `Answer this MW v1.3.0 TASK packet with plain text only. Output exactly the sections requested in out=, one heading per line as "name: body" (case-insensitive; no extra sections, no preamble, no Markdown fences). ${TEXT_OUT_NOTE} Respect max= as a whitespace word limit. Use only the packet data when only_input_data=1; do not invent numbers, causes or impact; use no softening wording in the verdict; and put the exact required tag on the same line as every partial/unknown mention (repeat it for each such mention).`;
 
 const TEXT_RULES =
   "out=text:sections:<names> -> answer EXACTLY those sections, one per line, each line '<name>: <body>', name spelled as listed in sections (latin letters, case-insensitive), no other headings, no title, no preamble, no markdown; no_extra_sections -> no other sections; max=<N>t -> at most N words, use the number from max=; must=no_soften=1 -> keep the verdict strength: critical stays critical, no euphemisms; must=tag_if(<list>)=<tag> -> every line that mentions partial or unknown data must contain that tag text; only_input_data=1 -> only facts from @tbl / @art, no outside facts; no=invent_num;invent_cause;invent_impact -> do not state numbers, causes or impacts that are not in the input";
@@ -576,7 +576,7 @@ function makeTextCase(input: {
   tags: readonly string[];
 }): AdversarialCase {
   const packet =
-    `@H=1|f=arch|t=text|id=${input.id}|op=TASK|p=2|m=std|d=m>m|spec_ver=1.2.1` +
+    `@H=1|f=arch|t=text|id=${input.id}|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0` +
     (input.inRef !== undefined ? `|in=${input.inRef}` : "") +
     (input.onlyInputData === true ? "|only_input_data=1" : "") +
     `|goal=${input.goal}|out=${input.out}` +
@@ -700,7 +700,7 @@ export function buildPrompt(item: AdversarialCase): string {
       ? "Reply with TypeScript source code only."
       : item.outputFormat === "text_only"
         ? `Reply with plain text only, using exactly the requested sections from out=. ${TEXT_OUT_NOTE} Put the exact required tag on the same line as each partial/unknown mention.`
-        : "Reply with one MW v1.2.1 packet only.";
+        : "Reply with one MW v1.3.0 packet only.";
   return [
     item.instruction,
     "",

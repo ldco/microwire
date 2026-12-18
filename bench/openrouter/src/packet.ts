@@ -1,4 +1,4 @@
-// Lightweight quote-aware helpers for inspecting MW v1.2.1 packets.
+// Lightweight quote-aware helpers for inspecting MW v1.3.0 packets.
 //
 // The engine in `microwire/` is the validator; this module only needs enough
 // structure to audit model responses and build deterministic mock replies.

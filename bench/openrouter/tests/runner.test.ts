@@ -502,7 +502,7 @@ test("runner: live provider parses injected fetch responses without network", as
   for (const call of chatCalls) {
     assert.equal(call.method, "POST");
     assert.equal(call.auth, `Bearer ${offlineFixtureCredential}`);
-    assert.ok(call.body.includes("MW v1.2.1"));
+    assert.ok(call.body.includes("MW v1.3.0"));
   }
 });
 

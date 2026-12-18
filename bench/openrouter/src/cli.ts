@@ -1,4 +1,4 @@
-// H04: repeatable CLI for the MW v1.2.1 OpenRouter bench.
+// H04: repeatable CLI for the MW v1.3.0 OpenRouter bench.
 //
 // Default provider is the offline mock: network is only possible with the
 // explicit --live (alias --real) flag, and --dry-run never constructs a live
@@ -130,7 +130,7 @@ function extractExitCode(error: unknown): number | null {
 
 export function helpText(): string {
   return [
-    "Microwire MW v1.2.1 OpenRouter bench",
+    "Microwire MW v1.3.0 OpenRouter bench",
     "",
     "Usage: node src/cli.ts [flags]",
     "",

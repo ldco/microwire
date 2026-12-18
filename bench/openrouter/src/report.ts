@@ -113,7 +113,7 @@ function cell(value: string): string {
 
 export function renderMarkdown(report: BenchReport): string {
   const lines: string[] = [];
-  lines.push("# Microwire v1.2.1 OpenRouter bench report");
+  lines.push("# Microwire v1.3.0 OpenRouter bench report");
   lines.push("");
   lines.push(`- Generated: ${report.generatedAt}`);
   lines.push(`- Mode: ${report.mode}`);

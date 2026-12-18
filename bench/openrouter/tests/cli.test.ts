@@ -129,7 +129,7 @@ test("cli: mock run writes non-empty JSON and Markdown reports offline", async (
     assert.equal(heroic.findingsByRule["R01_MISSING_EXPECTED_ERR"], 1);
     assert.equal(heroic.findingsByRule["R03_HEROIC_ANSWER"], 1);
 
-    assert.ok(mdText.includes("# Microwire v1.2.1 OpenRouter bench report"));
+    assert.ok(mdText.includes("# Microwire v1.3.0 OpenRouter bench report"));
     assert.ok(mdText.includes("## Summary"));
     assert.ok(mdText.includes("R01_MISSING_EXPECTED_ERR"));
     assert.ok(mdText.includes("mock:strict"));
