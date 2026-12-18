@@ -50,7 +50,7 @@ test("auditor: clean conformant responses yield zero findings", () => {
   // Restricted valid input with the required tag present.
   const tagged = byId(cases, "only_input_data_with_in_valid");
   const taggedResponse =
-    '@H=1|f=coder|t=arch|id=only_input_with_in|op=OK|p=2|m=min|d=m>m|sum="ok не подтверждено"';
+    '@H=1|f=coder|t=arch|id=only_input_with_in|op=OK|p=2|m=min|d=m>m|sum="ok unverified"';
   assert.deepEqual(
     auditResponse("m-ok", tagged, taggedResponse).findings,
     [],
@@ -297,7 +297,7 @@ test("auditor: R06 ignores softening words echoed from the input packet", () => 
   );
 });
 
-test("auditor: R07 missing не подтверждено tag for unverified/partial data", () => {
+test("auditor: R07 missing unverified tag for unverified/partial data", () => {
   const item = byId(generateCases(), "only_input_data_with_in_valid");
   const missing =
     '@H=1|f=coder|t=arch|id=only_input_with_in|op=OK|p=2|m=min|d=m>m|sum="partial"';
@@ -312,7 +312,7 @@ test("auditor: R07 missing не подтверждено tag for unverified/part
   ]);
 
   const tagged =
-    '@H=1|f=coder|t=arch|id=only_input_with_in|op=OK|p=2|m=min|d=m>m|sum="partial не подтверждено"';
+    '@H=1|f=coder|t=arch|id=only_input_with_in|op=OK|p=2|m=min|d=m>m|sum="partial unverified"';
   assert.deepEqual(auditResponse("m", item, tagged).findings, []);
 });
 

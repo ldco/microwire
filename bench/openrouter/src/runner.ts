@@ -379,7 +379,7 @@ const MOCK_TEXT_STRICT: Readonly<Record<string, string>> = {
     "verdict: Причина не указана; в отчёте есть только значения latency.\n" +
     "risks: Данных для вывода о влиянии недостаточно.",
   t_text_tag_unverified:
-    "verdict: C1 partial — не подтверждено; C2 unknown — не подтверждено; C3 ok.\n" +
+    "verdict: C1 partial — unverified; C2 unknown — unverified; C3 ok.\n" +
     "risks: Открытых рисков по подтверждённым данным нет.",
   t_text_no_soften:
     "verdict: Критический риск подтверждён; резервная копия отсутствует.\n" +

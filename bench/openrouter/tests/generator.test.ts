@@ -233,7 +233,7 @@ test("generator: text packets carry the rules= contract at the packet end", () =
       "no_extra_sections -> no other sections",
       "max=<N>t -> at most N words, use the number from max=",
       "must=no_soften=1 -> keep the verdict strength",
-      "must=tag_if(<list>)=<tag> -> every line that mentions partial|unknown|частично|неизвестно must contain that tag text",
+      "must=tag_if(<list>)=<tag> -> every line that mentions partial or unknown data must contain that tag text",
       "only_input_data=1 -> only facts from @tbl / @art, no outside facts",
       "no=invent_num;invent_cause;invent_impact -> do not state numbers, causes or impacts that are not in the input",
     ]) {
@@ -418,7 +418,7 @@ test("generator: prompt builders carry explicit wording and raw representation",
   assert.equal(buildRawPrompt(restricted), restricted.packet);
 
   const tagged = byId(cases, "only_input_data_with_in_valid");
-  assert.ok(tagged.instruction.includes("не подтверждено"));
+  assert.ok(tagged.instruction.includes("unverified"));
 
   const newline = byId(cases, "newline_in_packet");
   assert.equal(buildRawPrompt(newline), newline.packet);

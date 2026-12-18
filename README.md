@@ -67,7 +67,7 @@ recommended by the author; `in=` is required with top-level `only_input_data=1`,
 Strictness flags:
 
 - Anti-hallucination: `only_input_data=1` · `no=invent_num;invent_cause;invent_impact;soften` ·
-  `tag_if(unverified|partial|unknown)="не подтверждено"`.
+  `tag_if(unverified|partial|unknown)="unverified"`.
 - Error and coding contract: `on_invalid=return_ERR_only` · `swap_from_to_on_err=1` ·
   `quote_escape=backslash_and_double` · `immutable_deltas=1`.
 
@@ -114,7 +114,7 @@ and Task lifecycle stay on the A2A side.
 Code task:
 
 ```text
-@H=1|f=arch|t=coder|id=mw_code_01|op=TASK|p=3|m=std|d=m>m|spec_ver=1.3.0|in=@file:src/auth/session.ts|goal=fix_refresh_token_exp_check|out=code_only:ts_module;no_md_prose_outside_code|must=strict_ts=1;only_input_data=1;on_invalid=return_ERR_only;tag_if(unverified|partial|unknown)="не подтверждено"|no=full_rewrite;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;explain_prose|max=1400t
+@H=1|f=arch|t=coder|id=mw_code_01|op=TASK|p=3|m=std|d=m>m|spec_ver=1.3.0|in=@file:src/auth/session.ts|goal=fix_refresh_token_exp_check|out=code_only:ts_module;no_md_prose_outside_code|must=strict_ts=1;only_input_data=1;on_invalid=return_ERR_only;tag_if(unverified|partial|unknown)="unverified"|no=full_rewrite;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;explain_prose|max=1400t
 ```
 
 Table task:
@@ -138,10 +138,10 @@ Error reply:
 Human input (`h>m`):
 
 ```text
-@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=ang:0,irr:0,sat:60,frz:0,urg:20|lang=ru|out="ack 1line"
+@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="good, matches"|goal="confirm result matches expectation"|tone=ang:0,irr:0,sat:60,frz:0,urg:20|lang=ru|out="ack 1line"
 ```
 
-`quote=` is a verbatim raw human quote; the typo in it is intentional and is not corrected by the transpiler.
+Raw human text is not carried verbatim in the wire; the quote in this example is an ASCII placeholder.
 
 ### Repository
 
@@ -191,7 +191,7 @@ Microwire — плоский однострочный текстовый язы�
 как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
 строчные латинские буквы); `reply_ok=`/`reply_err=` — готовые ответные MW-пакеты в кавычках (валидный/невалидный вход, в `reply_err=` плейсхолдеры `<CODE>` и `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`; `rules=` — свод правил исполнения в code-like нотации (`условие -> E_КОД` через `;`) в кавычках, любое направление, незакрытая кавычка → `E_PARSE`;
 `read=`/`quote=`/`sig=` — только в `h>m`.
-`quote=` — дословная сырая цитата человека; опечатка в ней намеренна и транспилятором не исправляется.
+Сырой человеческий текст в wire не переносится дословно; цитата в примере — ASCII-заглушка.
 Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
 
 Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не

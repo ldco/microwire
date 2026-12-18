@@ -95,7 +95,7 @@ class TestSpecExemplar(unittest.TestCase):
         self.assertEqual(packet.header.dir_mode, "m>m")
         self.assertEqual(packet.fields["spec_ver"], "1.2.1")
         self.assertIn("err_codes=E_PARSE|E_SCHEMA|E_MISSING", packet.fields["must"])
-        self.assertIn('tag_if(unverified|partial|unknown)="не подтверждено"', packet.fields["must"])
+        self.assertIn('tag_if(unverified|partial|unknown)="unverified"', packet.fields["must"])
         self.assertEqual(packet.fields["no"].split(";")[0], "any")
         self.assertEqual(packet.fields["max"], "1400t")
 
@@ -231,11 +231,11 @@ class TestPositiveWireFormat(unittest.TestCase):
             + "|on_invalid=return_ERR_only|swap_from_to_on_err=1"
             + "|quote_escape=backslash_and_double|immutable_deltas=1"
             + "|stop=on_ambiguity|ttl=600s"
-            + '|tag_if(unverified|partial|unknown)="не подтверждено"'
+            + '|tag_if(unverified|partial|unknown)="unverified"'
         )
         packet = assert_ok(self, strict)
         self.assertEqual(packet.fields["only_input_data"], "1")
-        self.assertEqual(packet.fields["tag_if(unverified|partial|unknown)"], "не подтверждено")
+        self.assertEqual(packet.fields["tag_if(unverified|partial|unknown)"], "unverified")
 
         h2m = (
             hdr("TASK", d="h>m")

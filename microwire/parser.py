@@ -848,6 +848,40 @@ def _reject_newlines(raw: str) -> str:
     return raw
 
 
+_WIRE_HEADER_DIRECTION_RE = re.compile(
+    r"^@H=1\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|d=([^|]*)"
+)
+
+
+def _header_direction(line: str) -> str:
+    """Best-effort header ``d=`` value; empty when absent or malformed."""
+
+    match = _WIRE_HEADER_DIRECTION_RE.match(line)
+    return match.group(1) if match else ""
+
+
+def _reject_non_ascii(line: str) -> str:
+    """SPEC §1: wire is ASCII-only (0x20-0x7E) except for ``d=h>m``.
+
+    Human input (``d=h>m``) may carry raw human text in its fields; every
+    other packet (``m>m``, ``m>h`` and a missing/broken ``d=``) is machine
+    wire and must stay within printable ASCII. The first offending character
+    is reported as ``E_PARSE``.
+    """
+
+    if _header_direction(line) == "h>m":
+        return line
+    for ch in line:
+        code = ord(ch)
+        if code < 0x20 or code > 0x7E:
+            raise ParseError(
+                "non-ASCII character U+{0:04X} in packet: wire is ASCII-only".format(
+                    code
+                )
+            )
+    return line
+
+
 def _estimate_tokens(text: str) -> int:
     return (len(text) + 3) // 4
 
@@ -1026,6 +1060,7 @@ def parse(
 
     try:
         line = _reject_newlines(raw)
+        line = _reject_non_ascii(line)
         segments = _scan_and_split_fields(line)
         header = _parse_header(segments)
     except WireError as exc:

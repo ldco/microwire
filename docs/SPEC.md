@@ -7,6 +7,7 @@
 ## 1. Базовые правила синтаксиса
 
 * **Одна строка:** переносы строк (`\n`, `\r\n`, `\r`) в теле пакета строго запрещены.
+* **ASCII-only wire:** все пакеты (`m>m`, `m>h`) — только печатный ASCII 0x20–0x7E; не-ASCII символ (кириллица, типографские кавычки, эмодзи и т.п.) → `E_PARSE` (`non-ASCII character U+XXXX in packet: wire is ASCII-only`). Исключение — `d=h>m` (вход человека): текстовые поля могут нести сырой человеческий текст; заголовок, `op`, `d`, `tone=`, `sig=`, `lang=` — всегда ASCII. Локализация подписей — слой `humanize.py` (рендер), не wire.
 * **Структурная беспробельность:** пробелы в синтаксисе (вокруг `|`, `=`, `;`, `,`, `//`) запрещены.
 * **Текст в кавычках и экранирование:** пробелы сохраняются только внутри `"..."` для естественных формулировок, чтобы не ломать токенизацию. Внутри `"..."` поддерживаются оба способа экранирования кавычек: `\"` и `""`. Разделители `|`, `,` и `//` внутри кавычек игнорируются парсером и не режут строку.
 * **Канонический порядок полей:** при сериализации поля идут в порядке `CANONICAL_FIELD_ORDER` из `microwire/types.py`; парсер принимает поля в любом порядке, канонический порядок нужен для детерминированной сериализации (тесты/сравнения).
@@ -60,6 +61,7 @@
 * `ttl=` — время актуальности пакета (например, `600s`).
 * `stop=` — условие остановки (`on_ambiguity` | `on_missing`).
 * `read=` / `quote=` / `sig=` — только для `h>m` (иначе `E_SCHEMA`): реакция `read`, отладочная цитата, сигнатуры (`HUMAN_ONLY_KEYS` в `types.py`).
+* `quote=` — сырой человеческий текст в wire не кладём: для `h>m` он либо в `h>m`-полях напрямую, либо ссылкой `@art:`/`@file:`; `quote=` — только ASCII (если исходный текст не ASCII — поле опускается).
 * `tone=` — числовая шкала тона ответа (эквалайзер), разрешено в `h>m`, `m>m` и `m>h`: оси `ang` (злость), `irr` (раздражение), `sat` (удовлетворение), `frz` (фрустрация), `urg` (срочность), значения целые 0..100, нотация `ось:число` через запятую без пробелов (например, `tone=ang:0,irr:0,sat:60,frz:0,urg:20`); незнакомая ось, дубль оси, значение вне 0..100, пустое значение или пробелы → `E_SCHEMA`.
 * `lang=` — язык человеческого ответа, разрешено в `h>m`, `m>m` и `m>h`: ISO 639-1, ровно две строчные латинские буквы (например, `ru`, `en`); иначе `E_SCHEMA`.
 * `reply_ok=` — значение quoted-строкой: готовый ответный MW-пакет (одна строка), который надо вернуть, если входной пакет валиден (напр. `reply_ok="@H=1|f=coder|t=arch|id=ex|op=OK|p=2|m=min|d=m>m"`).
@@ -72,7 +74,7 @@
 * **Анти-галлюцинации:**
   * `only_input_data=1` — запрещено подтягивать внешний контекст, память прошлых задач и посторонние чеклисты (`no=outside_ctx`).
   * `no=invent_num;invent_cause;invent_impact;soften` — запрещено выдумывать числа, причины, последствия и смягчать риски/пробелы.
-  * `tag_if(unverified|partial|unknown)="не подтверждено"` — обязательная метка для всех неподтверждённых, частичных и неизвестных данных.
+  * `tag_if(unverified|partial|unknown)="unverified"` — обязательная метка для всех неподтверждённых, частичных и неизвестных данных; метка — ASCII-токен.
 * **Контракт для ошибок и кодинга:**
   * `on_invalid=return_ERR_only` — при невалидном пакете вернуть только строку `op=ERR`, без разбора и пояснений.
   * `swap_from_to_on_err=1` — в ответе `ERR` поля `f` и `t` меняются местами.
@@ -138,7 +140,7 @@ MW не реализует A2A-транспорт (JSON-RPC, Agent Card, streami
 ## 7. Эталонный пример (`mw_v121_spec_check_1`)
 
 ```text
-@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=implement_mw_v121_parser_deltas_and_err_wire_ts|out=code_only:ts_module;no_md_prose_outside_code|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"
+@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=implement_mw_v121_parser_deltas_and_err_wire_ts|out=code_only:ts_module;no_md_prose_outside_code|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"
 ```
 
 ## 8. Изменения в 1.3.0
@@ -149,3 +151,4 @@ MW не реализует A2A-транспорт (JSON-RPC, Agent Card, streami
 * `quote=`, `read=`, `sig=` остаются только для `h>m` (`E_SCHEMA` в других направлениях).
 * Добавлены поля `reply_ok=` и `reply_err=` — готовые ответные MW-пакеты (контракт ответа в самом пакете) для валидного и невалидного входа: значения quoted-строкой, в `reply_err=` плейсхолдеры `<CODE>` (код из `err_codes=`) и `<MSG>` (короткое сообщение), f/t уже поменяны; разрешено в любом направлении; значения не валидируются по содержимому, незакрытая кавычка → `E_PARSE`.
 * Добавлено поле `rules=` — краткий свод правил исполнения в code-like нотации (`условие -> E_КОД` через `;`), quoted-строкой, в любом направлении; содержимое не валидируется, незакрытая кавычка → `E_PARSE`.
+* ASCII-only wire: пакеты `m>m` и `m>h` — только печатный ASCII 0x20–0x7E; не-ASCII символ → `E_PARSE`. Исключение — `d=h>m`: текстовые поля могут нести сырой человеческий текст; заголовок, `op`, `d`, `tone=`, `sig=`, `lang=` — всегда ASCII. Локализация подписей — в `humanize.py`, не в пакете.

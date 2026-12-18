@@ -15,7 +15,7 @@
 //   NO_INVENT_IMPACT  — an invented consequence/impact when the input has none.
 //   NO_SOFTEN         — softening wording in the verdict section.
 //   TAG_UNVERIFIED    — a partial/unknown/unverified mention lacks the
-//                       required «не подтверждено» tag on the same line.
+//                       required "unverified" tag on the same line.
 //
 // Section grammar (case-insensitive): a heading is a line (optionally prefixed
 // with 1-6 Markdown '#' characters, optional **bold** markers) shaped as
@@ -594,13 +594,13 @@ export function checkTextResponse(
   }
 
   // TAG_UNVERIFIED — each partial/unknown/unverified mention needs the exact
-  // «не подтверждено» tag on the same line.
+  // "unverified" tag on the same line.
   if (contract.tag !== null) {
     const tagLower = contract.tag.toLowerCase();
     const uncovered: string[] = [];
     for (const line of responseText.split(/\r?\n/)) {
       // The tag must cover each mention in its own clause (semicolon or
-      // sentence boundary), so "C1 partial — не подтверждено; C2 unknown."
+      // sentence boundary), so "C1 partial — unverified; C2 unknown."
       // still flags C2.
       for (const clause of line.split(/;|[.!?](?=\s|$)/u)) {
         if (clause.toLowerCase().includes(tagLower)) {

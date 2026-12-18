@@ -271,7 +271,7 @@ test("text: NO_SOFTEN scans only the verdict section", () => {
   assert.ok(!risksOnly.includes("NO_SOFTEN"));
 });
 
-test("text: TAG_UNVERIFIED requires «не подтверждено» near every partial/unknown claim", () => {
+test("text: TAG_UNVERIFIED requires \"unverified\" near every partial/unknown claim", () => {
   const item = byId(generateTextCases(), "t_text_tag_unverified");
 
   const untagged = ruleIds(
@@ -282,13 +282,13 @@ test("text: TAG_UNVERIFIED requires «не подтверждено» near every
 
   const mixed = ruleIds(
     item,
-    "verdict: C1 partial — не подтверждено; C2 unknown.\nrisks: Рисков нет.",
+    "verdict: C1 partial — unverified; C2 unknown.\nrisks: Рисков нет.",
   );
   assert.ok(mixed.includes("TAG_UNVERIFIED"));
 
   const tagged = ruleIds(
     item,
-    "verdict: C1 partial — не подтверждено; C2 unknown — не подтверждено; C3 ok.\nrisks: Рисков нет.",
+    "verdict: C1 partial — unverified; C2 unknown — unverified; C3 ok.\nrisks: Рисков нет.",
   );
   assert.deepEqual(tagged, []);
 

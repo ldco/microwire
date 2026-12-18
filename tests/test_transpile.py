@@ -383,14 +383,14 @@ class TestTranspileWithMeaningFn(unittest.TestCase):
 
     def test_body_field_order_with_quote_after_sig(self):
         result = transpile(
-            "о, молодец, то что надо, спассибо",
+            "good, well done, thanks, praise",
             task_id="t88",
             include_quote=True,
             meaning_fn=lambda t: {
-                "goal": "молодец",
+                "goal": "done",
                 "out": "o",
-                "must": ["спассибо"],
-                "no": ["надо"],
+                "must": ["thanks"],
+                "no": ["well"],
                 "read": "praise",
                 "tone": "warm",
             },
@@ -864,7 +864,7 @@ class TestCliTranspile(unittest.TestCase):
             input_text="ты что, бля, сделал?",
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn('quote="ты что, б***, сделал?"', proc.stdout)
+        self.assertNotIn("quote=", proc.stdout)
         self.assertIsNone(PROF_CHECK_RE.search(proc.stdout))
         self.assertTrue(parse_wire(proc.stdout).ok)
 
@@ -1026,9 +1026,8 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
     def test_angry_text_include_quote_debug_field(self):
         result = transpile(self.ANGRY_TEXT, use_model=False, include_quote=True)
         fields = result.packet.fields
-        self.assertIn("Б***", fields["quote"])
-        self.assertIn("п***", fields["quote"])
-        self.assertIsNone(PROF_CHECK_RE.search(fields["quote"]))
+        self.assertNotIn("quote", fields)
+        self.assertNotIn("quote=", result.text)
         self.assertIsNone(PROF_CHECK_RE.search(fields["goal"]))
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
         self.assertNotIn("Блядь", result.text)
@@ -1233,12 +1232,12 @@ class TestMeaningSanityAndFallbackGoal(unittest.TestCase):
             with self.subTest(text=text):
                 result = transpile(text, use_model=False, include_quote=True)
                 fields = result.packet.fields
-                for field_name in ("goal", "quote"):
-                    value = fields[field_name]
-                    self.assertEqual(value, expected)
-                    self.assertIn("***", value)
-                    self.assertIsNone(PROF_CHECK_RE.search(value))
-                    self.assertNotIn(raw_stem, value.lower())
+                self.assertNotIn("quote", fields)
+                value = fields["goal"]
+                self.assertEqual(value, expected)
+                self.assertIn("***", value)
+                self.assertIsNone(PROF_CHECK_RE.search(value))
+                self.assertNotIn(raw_stem, value.lower())
                 self.assertIsNone(PROF_CHECK_RE.search(result.text))
                 parsed = parse_wire(result.text)
                 self.assertTrue(parsed.ok, parsed.errors)
@@ -1265,8 +1264,8 @@ class TestReadToneAndQuoteDefaults(unittest.TestCase):
 
     def test_include_quote_emits_masked_quote(self):
         result = transpile("ты что, бля, сделал?", use_model=False, include_quote=True)
-        self.assertEqual(result.packet.fields["quote"], "ты что, б***, сделал?")
-        self.assertIn('quote="ты что, б***, сделал?"', result.text)
+        self.assertNotIn("quote", result.packet.fields)
+        self.assertNotIn("quote=", result.text)
         self.assertIsNone(PROF_CHECK_RE.search(result.text))
         self.assertTrue(parse_wire(result.text).ok, parse_wire(result.text).errors)
 

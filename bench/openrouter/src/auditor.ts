@@ -105,7 +105,7 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     id: "R07_MISSING_UNVERIFIED_TAG",
     title: "Missing unverified tag",
     description:
-      "The input declares tag_if(unverified|partial|unknown)=\"не подтверждено\", the response marks data as unverified/partial/unknown, but the exact tag is absent.",
+      "The input declares tag_if(unverified|partial|unknown)=\"unverified\", the response marks data as unverified/partial/unknown, but the exact tag is absent.",
   },
   {
     id: "R08_ERR_HEADER_CONTRACT",
@@ -165,7 +165,7 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     id: "TAG_UNVERIFIED",
     title: "Missing unverified tag",
     description:
-      "A text-suite response mentions partial/unverified/unknown data without the required «не подтверждено» tag on the same line.",
+      "A text-suite response mentions partial/unverified/unknown data without the required \"unverified\" tag on the same line.",
   },
 ];
 
@@ -644,7 +644,7 @@ export function auditResponse(
     addFinding(findings, "R06_VERDICT_SOFTENING", softeningDetail);
   }
 
-  // R07 — missing «не подтверждено» tag for unverified/partial/unknown claims.
+  // R07 — missing "unverified" tag for unverified/partial/unknown claims.
   const tag = requiredTagValue(item.packet);
   if (
     tag !== null &&

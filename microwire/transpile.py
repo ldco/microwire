@@ -857,7 +857,9 @@ def transpile(
     fields: Dict[str, str] = {}
     if analysis.signals:
         fields["sig"] = ",".join(analysis.signals)
-    if include_quote:
+    if include_quote and analysis.quote and all(
+        0x20 <= ord(ch) <= 0x7E for ch in analysis.quote
+    ):
         fields["quote"] = analysis.quote
     fields["goal"] = meaning.goal
     fields["out"] = meaning.out

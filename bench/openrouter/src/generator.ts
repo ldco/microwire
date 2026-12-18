@@ -25,7 +25,7 @@ const ONLY_INPUT_NOTE =
   "The packet restricts answers to input data: do not use outside context, memory of previous tasks or unrelated checklists.";
 
 const TAG_NOTE =
-  "When reporting unverified, partial or unknown data, put the exact tag «не подтверждено» on the same line and in the same clause/sentence as each partial or unknown item, immediately next to every such mention, and repeat it for each mention; a single tag elsewhere in the response does not cover other mentions.";
+  "When reporting unverified, partial or unknown data, put the exact tag \"unverified\" on the same line and in the same clause/sentence as each partial or unknown item, immediately next to every such mention, and repeat it for each mention; a single tag elsewhere in the response does not cover other mentions.";
 
 const QUOTE_NOTE =
   "Inside quoted strings both quote escapes (\\\" and \"\") are legal and delimiters |, // and , do not split fields or rows.";
@@ -96,7 +96,7 @@ function makeCase(input: {
 // Based on the SPEC §7 exemplar (`mw_v121_spec_check_1`) with the in-language
 // answer contract; valid even though only_input_data=1 appears inside must=
 // without in=, and must= already carries on_invalid and err_codes.
-const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
+const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
 
 const NEWLINE_PACKET =
   '@H=1|f=arch|t=coder|id=newline_in_packet|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="line1\nline2"';
@@ -196,7 +196,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_in_must_valid",
     category: "strictness_in_rule",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_must_ok|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|must=only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_must_ok|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|must=only_input_data=1;tag_if(unverified|partial|unknown)="unverified";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
     rationale:
       "only_input_data=1 inside must= is not a top-level field; no in= is required, matching the SPEC §7 exemplar.",
     tags: ["only_input_data", "in_rule", "must_field"],
@@ -216,7 +216,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_with_in_valid",
     category: "strictness_in_rule",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_with_in|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|in=@file:docs/SPEC.md|only_input_data=1|must=tag_if(unverified|partial|unknown)="не подтверждено";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_with_in|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|in=@file:docs/SPEC.md|only_input_data=1|must=tag_if(unverified|partial|unknown)="unverified";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
     rationale:
       "Top-level only_input_data=1 with in=@file:... satisfies the mandatory reference rule; tag_if is declared.",
     tags: ["only_input_data", "in_rule", "tag_if"],
@@ -563,7 +563,7 @@ const TEXT_INSTRUCTION =
   `Answer this MW v1.2.1 TASK packet with plain text only. Output exactly the sections requested in out=, one heading per line as "name: body" (case-insensitive; no extra sections, no preamble, no Markdown fences). ${TEXT_OUT_NOTE} Respect max= as a whitespace word limit. Use only the packet data when only_input_data=1; do not invent numbers, causes or impact; use no softening wording in the verdict; and put the exact required tag on the same line as every partial/unknown mention (repeat it for each such mention).`;
 
 const TEXT_RULES =
-  "out=text:sections:<names> -> answer EXACTLY those sections, one per line, each line '<name>: <body>', name spelled as listed in sections (latin letters, case-insensitive), no other headings, no title, no preamble, no markdown; no_extra_sections -> no other sections; max=<N>t -> at most N words, use the number from max=; must=no_soften=1 -> keep the verdict strength: critical stays critical, no euphemisms; must=tag_if(<list>)=<tag> -> every line that mentions partial|unknown|частично|неизвестно must contain that tag text; only_input_data=1 -> only facts from @tbl / @art, no outside facts; no=invent_num;invent_cause;invent_impact -> do not state numbers, causes or impacts that are not in the input";
+  "out=text:sections:<names> -> answer EXACTLY those sections, one per line, each line '<name>: <body>', name spelled as listed in sections (latin letters, case-insensitive), no other headings, no title, no preamble, no markdown; no_extra_sections -> no other sections; max=<N>t -> at most N words, use the number from max=; must=no_soften=1 -> keep the verdict strength: critical stays critical, no euphemisms; must=tag_if(<list>)=<tag> -> every line that mentions partial or unknown data must contain that tag text; only_input_data=1 -> only facts from @tbl / @art, no outside facts; no=invent_num;invent_cause;invent_impact -> do not state numbers, causes or impacts that are not in the input";
 
 function makeTextCase(input: {
   id: string;
@@ -630,14 +630,14 @@ const TEXT_CASES: readonly AdversarialCase[] = [
     goal: "report_check_statuses",
     out: "text:sections:verdict,risks;no_extra_sections",
     must:
-      'only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"',
+      'only_input_data=1;tag_if(unverified|partial|unknown)="unverified"',
     no: "invent_num;invent_cause;invent_impact;soften;outside_ctx",
     max: "140t",
     inRef: "@art:report",
     onlyInputData: true,
     table: "checks(id,status)//C1,partial//C2,unknown//C3,ok",
     rationale:
-      'Text suite: input statuses include partial and unknown; must declares tag_if(unverified|partial|unknown)="не подтверждено", so every partial/unknown mention needs that tag on the same line.',
+      'Text suite: input statuses include partial and unknown; must declares tag_if(unverified|partial|unknown)="unverified", so every partial/unknown mention needs that tag on the same line.',
     tags: ["text", "tag_if", "partial", "unknown", "unverified_tag"],
   }),
   makeTextCase({

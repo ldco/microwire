@@ -5,6 +5,7 @@ from __future__ import annotations
 import unittest
 
 from microwire import (
+    E_PARSE,
     E_SCHEMA,
     KNOWN_KEYS,
     SPEC_VERSION,
@@ -172,7 +173,7 @@ class TestV131ToneLang(unittest.TestCase):
         self.assertEqual(packet.fields["tone"], tone)
 
     def test_lang_invalid_values_are_e_schema(self):
-        for value in ("RU", "r", "ruRU", "r1", "рус", "ru ", "en-US"):
+        for value in ("RU", "r", "ruRU", "r1", "ru_RU", "ru ", "en-US"):
             with self.subTest(value=value):
                 assert_error(
                     self,
@@ -265,6 +266,32 @@ class TestV131ToneLang(unittest.TestCase):
         assert_ok(self, hdr() + "|spec_ver=1.3.0|goal=g")
         assert_ok(self, hdr() + "|spec_ver=1.2.1|goal=g")
         assert_error(self, hdr() + "|spec_ver=1.0.0|goal=g", E_SCHEMA)
+
+
+class TestV130AsciiWire(unittest.TestCase):
+    def test_non_ascii_in_machine_packet_is_e_parse(self):
+        result = assert_error(
+            self,
+            hdr() + '|goal="проверить отчёт"',
+            E_PARSE,
+        )
+        self.assertTrue(
+            any(
+                "non-ASCII character U+" in issue
+                and "wire is ASCII-only" in issue
+                for issue in result.errors
+            ),
+            result.errors,
+        )
+
+    def test_non_ascii_in_human_input_text_fields_is_allowed(self):
+        packet = assert_ok(
+            self,
+            hdr(direction="h>m")
+            + '|goal="сделай отчёт"|quote="о, молодец, то что надо"',
+        )
+        self.assertEqual(packet.fields["goal"], "сделай отчёт")
+        self.assertEqual(packet.fields["quote"], "о, молодец, то что надо")
 
 
 if __name__ == "__main__":

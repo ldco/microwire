@@ -208,7 +208,7 @@ class TestCtxValidation(unittest.TestCase):
                 self.assertEqual(result.packet.fields["ctx"], value)
 
     def test_invalid_ctx_is_e_ctx(self):
-        bad_values = ("", "1chain", "-x", "bad space", "x" * 33, "a/b", "контекст")
+        bad_values = ("", "1chain", "-x", "bad space", "x" * 33, "a/b", "bad@ctx")
         for value in bad_values:
             with self.subTest(value=value):
                 formatted = '"{0}"'.format(value) if " " in value else value
