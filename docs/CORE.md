@@ -10,6 +10,7 @@ ASCII 0x20-0x7E only; except d=h>m: quoted human text non-ASCII only in goal/quo
 whitespace outside quotes -> E_PARSE; newline anywhere -> E_PARSE
 quotes `"..."`; escapes `\"`->`"`, `""`->`"`, `\\`->`\`; other `\x` keep backslash; after closing quote only segment/cell end
 `|` splits outside quotes only before recognized key/@tbl=; `,` cells in tbl; `//` tbl rows/deltas; `;` list convention in out/must/no
+LEX: scan L->R; outside quotes a | splits ONLY when followed by a known field key + '=' (spec_ver,in,goal,out,reply_ok,reply_err,rules,must,no,max,sum,ctx,ctx_id,ttl,stop,only_input_data,on_invalid,swap_from_to_on_err,quote_escape,immutable_deltas,tag_if,err,msg,ask,ref,quote,read,sig,tone,lang,agent,tier,tables) or '@tbl='; any other | stays inside the value (out=x|y, err_codes=A|B, tag_if(a|b)="c" are ONE value).
 `@tbl` deltas: `+row(...)` add, `~row.col=val` update, `-row` delete; applied immutably
 E_CLOSED is ledger-level code (SPEC 9), NOT in ERROR_CODES, not allowed in `err=`
 canonical order: spec_ver,in,goal,out,reply_ok,reply_err,rules,must,no,max,sum,ctx,ctx_id,ttl,stop,only_input_data,on_invalid,swap_from_to_on_err,quote_escape,immutable_deltas,tag_if(...),err,msg,ask,ref,quote,read,sig,tone,lang,agent,tier,tables
@@ -125,3 +126,7 @@ message = this CORE + ONE packet (the last line).
 validate the packet with CHECKS; answer with ONLY the reply line:
 valid -> the packet's reply_ok string (f/t swapped as already written); invalid -> the packet's reply_err string with <CODE>/<MSG> substituted.
 your ENTIRE answer = that one line: no words, no markdown, no code fences, no quotes around it.
+
+## PIPE EXAMPLE
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y|must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="say \"hi\" now"
+-> valid: each | = 1 field; split only before |sum=
