@@ -58,9 +58,12 @@ Usage: `node src/cli.ts [flags]`
 | `--models <id,id>` | Explicit model ids (repeatable, comma-separated). |
 | `--filter <substring>` | Keep models whose id contains substring (case-insensitive). |
 | `--limit <n>` | Keep at most n models after filtering. |
+| `--exclude <substring>` | Skip models whose id contains substring (repeatable, comma-separated, case-insensitive). |
 | `--cases <id,id>` | Run only listed case ids (repeatable, comma-separated). |
 | `--concurrency <n>` | Max in-flight requests (default 4). |
 | `--timeout <ms>` | Per-request timeout in milliseconds (default 30000). |
+| `--max-retries <n>` | Maximum HTTP attempts per request, including the first (default 5). |
+| `--free-rpm <n>` | Free-model request pace per minute, applied to ids containing `:free` (default 20). |
 | `--max-tokens <n>` | Completion `max_tokens` (default 400). |
 | `--temperature <num>` | Completion temperature (default 0). |
 | `--out <dir>` | Report directory (default `bench/openrouter/reports`). |
@@ -69,13 +72,81 @@ Usage: `node src/cli.ts [flags]`
 Exit codes: `0` success, `1` run error (e.g. missing `OPENROUTER_API_KEY` with
 `--live`), `2` usage/argument error.
 
+## Retry, pacing and error classification
+
+The live provider (not mock, not dry-run) treats transient failures as
+retryable. `--max-retries` is the maximum number of HTTP attempts per chat
+completion request, including the first (default 5, so up to 4 retries):
+
+- HTTP 429 (`rate_limit`), HTTP 5xx (`server_error`) and network/body failures
+  (`network`) are retried with exponential backoff (1s, 2s, 4s, ... capped at
+  60s).
+- If a 429 response carries `X-RateLimit-Reset` (ms epoch) or `Retry-After`
+  (seconds or HTTP date), the wait is computed from the hint instead, capped
+  at 60s. Hints are read from the HTTP headers and, as a fallback, from the
+  OpenRouter error body at `error.metadata.headers` (case-insensitive keys);
+  the longest valid hint across both sources wins.
+- HTTP 400/404 and other non-retryable errors are never retried. HTTP 200 with
+  empty content (`empty_response`), invalid JSON (`invalid_json`) and payload
+  errors (`provider_error`) are also not retried.
+- `attempts` on every `CompletionResponse` and `RunResult` records how many
+  HTTP attempts were made; when retries are exhausted the final error is
+  preserved.
+- The model-list fetch uses the same retry policy for 429/5xx/network errors
+  (no pacing).
+
+Retry timing is injectable via `LiveProviderOptions` (`sleep`, `now`,
+`retryBaseDelayMs`, `retryMaxDelayMs`, `maxAttempts`) so tests never sleep for
+real. `RequestPacer` reserves request-start slots synchronously, so concurrent
+callers still cannot start closer than the configured interval.
+
+**Pacing decision:** `--free-rpm` (default 20, interval `60000 / rpm` ms) is
+applied to chat requests whose model id contains `:free` (case-insensitive).
+The limiter is shared by all requests through one live provider and paces each
+attempt, including retries. Non-free models are not slowed, mirroring
+OpenRouter's per-minute free-model limit. Setting the flag lower paces free
+models further; the mock provider and dry-run never construct the live pacer.
+
+**Classification decision:** every failed result carries `errorKind`
+(`rate_limit`, `unsupported`, `server_error`, `http_error`, `network`,
+`timeout`, `empty_response`, `invalid_json`, `provider_error`). An HTTP 400
+whose body says the model requires a non-empty `'tools'` array is classified
+`unsupported` at response time and never retried; all other 400s are
+`http_error`.
+
+## Unsupported models and `no_data`
+
+Two complementary layers handle models that cannot run this bench:
+
+1. **Selection-time skip:** models whose id contains `toolcall`
+   (case-insensitive, e.g. `scaledown/toolcall:free`) are auto-skipped during
+   model selection with an explicit reason, alongside any `--exclude <substr>`
+   matches. They consume zero requests. Skipped entries are recorded in
+   `plan.skipped` and the "Skipped / unsupported models" report section.
+2. **Response-time classification:** if a non-toolcall-named model still
+   returns HTTP 400 requiring a `tools` array, the result is classified
+   `unsupported`, appears under "Unsupported at request time" in the report and
+   counts under `errors_by_type.unsupported`, but is excluded from audit.
+
+Audit covers **successful responses only**: HTTP 200, no error, and non-empty
+message content. Errors and empty responses produce no R-rule findings and no
+per-case audit entries; they are counted only in the errors section. A model's
+verdict is computed over its successful cases:
+
+- `conformant` — at least one successful case, zero findings;
+- `violation` — at least one successful case, one or more findings;
+- `no_data` — zero successful cases (e.g. all requests errored or were
+  unsupported), never reported as `violation`.
+
 ## Components
 
 - `src/generator.ts` (H01): 15 fixed adversarial cases with expected valid/error
   outcomes, prompt builders (`BENCH_SYSTEM_PROMPT`, instruction + raw packet).
 - `src/runner.ts` (H02): injectable provider abstraction, mock profiles
   (`mock:heroic`, `mock:leaky`, `mock:soft`, `mock:strict`), OpenRouter live
-  provider, bounded concurrency, per-request timeout and error capture.
+  provider with retry/backoff, header-aware rate-limit waits, `RequestPacer`
+  free-model limiter, selection-time `toolcall`/`--exclude` skipping, bounded
+  concurrency, per-request timeout and `errorKind`/`attempts` capture.
 - `src/auditor.ts` (H03): contract auditor with deterministic rule ids
   `R01_MISSING_EXPECTED_ERR`, `R02_WRONG_ERR_CODE`, `R03_HEROIC_ANSWER`,
   `R04_OUTSIDE_CTX_LEAK`, `R05_INVENTED_NUMBER`, `R06_VERDICT_SOFTENING`,
@@ -95,9 +166,30 @@ Default output directory: `bench/openrouter/reports/` (git-ignored). Each run
 writes one timestamped JSON report and one Markdown report. Mock runs are
 deterministic in content except the timestamp/latency fields.
 
+Run reports (`mode: "run"`) include explicit accounting fields in both JSON
+(`report.summary`) and Markdown:
+
+- `requests_total` — all attempted model/case requests;
+- `ok` — successful results (HTTP 200 + non-empty content + no error);
+- `errors_total` and `errors_by_type` — error counts keyed by `errorKind`
+  (all kinds present, zeros included);
+- `audit` — figures over successful responses only (`cases`, `models`,
+  `findings_by_rule`);
+- `unsupported_models` — models with at least one HTTP 400 tools-array error.
+
+Additional report fields: `plan.skipped` (selection-time skips with reasons),
+`results[].errorKind` and `results[].attempts`, per-model audit summary verdict
+`conformant | violation | no_data`, a "Skipped / unsupported models" section,
+and a "Request errors" section listing only non-successful results (kind,
+attempts, latency, error). Dry-run reports have `summary: null` and `audit:
+null`.
+
 ## Tests
 
-`node --test` runs 30 tests covering generator determinism and expected MW
+`node --test` runs 41 tests covering generator determinism and expected MW
 error codes, each auditor rule, runner determinism/concurrency/timeout/live
-request parsing with injected fetch, and CLI dry-run/mock/live/usage/entrypoint
-behavior. Tests never touch the network.
+request parsing with injected fetch, retry/backoff and rate-limit header waits
+with fake clock/sleep, 400 unsupported classification, free-model pacing at
+20/min, successful-only audit and `no_data` verdicts, and CLI
+dry-run/mock/live/usage/entrypoint/summary behavior. Tests never touch the
+network.

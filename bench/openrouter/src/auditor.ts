@@ -4,6 +4,7 @@
 // count of findings per rule (no weighted score, no rating, no percentage).
 
 import type { AdversarialCase, Expected, RunResult } from "./types.ts";
+import { isSuccessfulResult } from "./types.ts";
 import {
   ANSWER_FIELD_KEYS,
   STRUCTURAL_FIELD_KEYS,
@@ -133,9 +134,12 @@ export interface CaseAudit {
   readonly findings: readonly Finding[];
 }
 
+export type ModelVerdict = "conformant" | "violation" | "no_data";
+
 export interface ModelSummary {
   readonly model: string;
-  readonly verdict: "conformant" | "violation";
+  readonly verdict: ModelVerdict;
+  /** Number of successfully audited cases (HTTP 200, non-empty content). */
   readonly cases: number;
   readonly casesWithFindings: number;
   readonly totalFindings: number;
@@ -554,7 +558,18 @@ export function auditResults(
 ): AuditReport {
   const caseById = new Map(cases.map((item) => [item.id, item]));
   const perCase: CaseAudit[] = [];
+  const modelOrder: string[] = [];
   for (const result of results) {
+    if (!modelOrder.includes(result.model)) {
+      modelOrder.push(result.model);
+    }
+  }
+  // Only successful responses (HTTP 200 + non-empty content + no error) are
+  // audited. Errors and empty responses never produce R-rule findings.
+  for (const result of results) {
+    if (!isSuccessfulResult(result)) {
+      continue;
+    }
     const item = caseById.get(result.caseId);
     if (item === undefined) {
       throw new Error(`auditResults: unknown caseId ${result.caseId}`);
@@ -562,7 +577,6 @@ export function auditResults(
     perCase.push(auditResponse(result.model, item, result.responseText ?? ""));
   }
 
-  const modelOrder: string[] = [];
   const modelCounts = new Map<
     string,
     {
@@ -572,19 +586,20 @@ export function auditResults(
       findingsByRule: Record<RuleId, number>;
     }
   >();
+  for (const model of modelOrder) {
+    modelCounts.set(model, {
+      cases: 0,
+      casesWithFindings: 0,
+      totalFindings: 0,
+      findingsByRule: emptyRuleCounts(),
+    });
+  }
   const ruleTotals = emptyRuleCounts();
 
   for (const audit of perCase) {
-    let bucket = modelCounts.get(audit.model);
+    const bucket = modelCounts.get(audit.model);
     if (bucket === undefined) {
-      modelOrder.push(audit.model);
-      bucket = {
-        cases: 0,
-        casesWithFindings: 0,
-        totalFindings: 0,
-        findingsByRule: emptyRuleCounts(),
-      };
-      modelCounts.set(audit.model, bucket);
+      continue;
     }
     bucket.cases += 1;
     if (audit.findings.length > 0) {
@@ -599,9 +614,15 @@ export function auditResults(
 
   const summary: ModelSummary[] = modelOrder.map((model) => {
     const bucket = modelCounts.get(model)!;
+    const verdict: ModelVerdict =
+      bucket.cases === 0
+        ? "no_data"
+        : bucket.totalFindings === 0
+          ? "conformant"
+          : "violation";
     return {
       model,
-      verdict: bucket.totalFindings === 0 ? "conformant" : "violation",
+      verdict,
       cases: bucket.cases,
       casesWithFindings: bucket.casesWithFindings,
       totalFindings: bucket.totalFindings,

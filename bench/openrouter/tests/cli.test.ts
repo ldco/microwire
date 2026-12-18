@@ -407,6 +407,160 @@ test("cli: live run with injected fetch uses env key without leaking it", async 
   }
 });
 
+test("cli: live report separates ok audit, errors by type and unsupported/no_data", async () => {
+  const outDir = await tempDir();
+  try {
+    const offlineCredential = "offline-dummy-credential";
+    const chatModels: string[] = [];
+    const fakeFetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (url === `${OPENROUTER_BASE_URL}/models`) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "fake/ok", name: "Fake OK" },
+              { id: "fake/tool400", name: "Fake tool 400" },
+              { id: "fake/railer", name: "Fake railer" },
+              { id: "fake/excluded", name: "Fake excluded" },
+              { id: "scaledown/toolcall:free", name: "Scaledown toolcall" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      assert.equal(url, `${OPENROUTER_BASE_URL}/chat/completions`);
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as { model?: string }) : {};
+      const model = body.model ?? "";
+      chatModels.push(model);
+      if (model === "fake/ok") {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    '@H=1|f=coder|t=arch|id=unclosed_quote|op=ERR|p=2|m=min|d=m>m|err=E_PARSE|msg="E_PARSE"',
+                },
+                finish_reason: "stop",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (model === "fake/tool400") {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: "The toolcall model requires a non-empty 'tools' array",
+            },
+          }),
+          { status: 400, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("server exploded", { status: 500 });
+    }) as typeof fetch;
+
+    const stdout = linesSink();
+    const stderr = linesSink();
+    const outcome = await runCli(
+      [
+        "--live",
+        "--models",
+        "fake/ok,fake/tool400,fake/railer,fake/excluded,scaledown/toolcall:free",
+        "--exclude",
+        "excluded",
+        "--max-retries",
+        "1",
+        "--cases",
+        "unclosed_quote",
+        "--out",
+        outDir,
+      ],
+      {
+        cwd: PACKAGE_DIR,
+        env: { OPENROUTER_API_KEY: offlineCredential },
+        stdout: stdout.write,
+        stderr: stderr.write,
+        fetchImpl: fakeFetch,
+        now: () => FIXED_NOW,
+      },
+    );
+    assert.equal(outcome.exitCode, 0);
+    assert.deepEqual(stderr.lines, []);
+    const report = outcome.report;
+    assert.ok(report !== null);
+    assert.equal(report.config.freeRpm, 20);
+    assert.equal(report.config.maxRetries, 1);
+    assert.deepEqual(report.config.exclude, ["excluded"]);
+    assert.deepEqual(report.plan.models, ["fake/ok", "fake/tool400", "fake/railer"]);
+    const skipped = report.plan.skipped;
+    assert.equal(skipped.length, 2);
+    assert.ok(skipped.some((item) => item.id === "fake/excluded" && item.reason.includes("--exclude")));
+    assert.ok(
+      skipped.some(
+        (item) =>
+          item.id === "scaledown/toolcall:free" &&
+          item.reason.includes("toolcall"),
+      ),
+    );
+    assert.deepEqual(chatModels.sort(), ["fake/ok", "fake/railer", "fake/tool400"]);
+
+    const summary = report.summary;
+    assert.ok(summary !== null);
+    assert.equal(summary.requests_total, 3);
+    assert.equal(summary.ok, 1);
+    assert.equal(summary.errors_total, 2);
+    assert.equal(summary.errors_by_type["unsupported"], 1);
+    assert.equal(summary.errors_by_type["server_error"], 1);
+    assert.equal(summary.errors_by_type["rate_limit"], 0);
+    assert.deepEqual(summary.unsupported_models, ["fake/tool400"]);
+    assert.equal(summary.audit.cases, 1);
+
+    assert.ok(report.audit !== null);
+    const rows = new Map(report.audit.summary.map((row) => [row.model, row]));
+    assert.equal(rows.get("fake/ok")?.verdict, "conformant");
+    assert.equal(rows.get("fake/tool400")?.verdict, "no_data");
+    assert.equal(rows.get("fake/railer")?.verdict, "no_data");
+    assert.equal(report.audit.perCase.length, 1);
+
+    const entries = await readdir(outDir);
+    const jsonFile = entries.find((name) => name.endsWith(".json"));
+    const mdFile = entries.find((name) => name.endsWith(".md"));
+    assert.ok(jsonFile && mdFile);
+    const jsonText = await readFile(path.join(outDir, jsonFile), "utf8");
+    const mdText = await readFile(path.join(outDir, mdFile), "utf8");
+    const parsed = JSON.parse(jsonText) as BenchReport;
+    assert.equal(parsed.summary?.requests_total, 3);
+    assert.equal(parsed.summary?.ok, 1);
+    assert.equal(parsed.summary?.errors_by_type["unsupported"], 1);
+    assert.ok(mdText.includes("- requests_total: 3"));
+    assert.ok(mdText.includes("- ok: 1"));
+    assert.ok(mdText.includes("errors_by_type:"));
+    assert.ok(mdText.includes("unsupported=1"));
+    assert.ok(mdText.includes("## Skipped / unsupported models"));
+    assert.ok(mdText.includes("scaledown/toolcall:free"));
+    assert.ok(mdText.includes("no_data"));
+
+    const stdoutText = stdout.lines.join("\n");
+    assert.ok(stdoutText.includes("requests_total: 3, ok: 1, errors: 2"));
+    assert.ok(stdoutText.includes("errors by type: unsupported=1, server_error=1"));
+    assert.ok(stdoutText.includes("skipped models (2)"));
+    assert.ok(!stdoutText.includes(offlineCredential));
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
 test("cli: argument validation errors exit with code 2", async () => {
   const outDir = await tempDir();
   try {
@@ -414,6 +568,8 @@ test("cli: argument validation errors exit with code 2", async () => {
       { args: ["--mock", "--live"], expect: "mutually exclusive" },
       { args: ["--limit", "0"], expect: "positive integer" },
       { args: ["--concurrency", "x"], expect: "positive integer" },
+      { args: ["--free-rpm", "0"], expect: "positive integer" },
+      { args: ["--max-retries", "0"], expect: "positive integer" },
       { args: ["--unknown"], expect: "unknown flag" },
       { args: ["--limit"], expect: "missing value" },
       { args: ["--mock", "--cases", "no_such_case", "--out", outDir], expect: "unknown case id" },

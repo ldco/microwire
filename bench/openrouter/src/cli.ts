@@ -8,6 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AdversarialCase, ModelInfo, RunResult } from "./types.ts";
+import { isSuccessfulResult } from "./types.ts";
 import { generateCases } from "./generator.ts";
 import {
   OPENROUTER_BASE_URL,
@@ -16,11 +17,13 @@ import {
   createMockProvider,
   errorMessage,
   runMatrix,
-  selectModels,
+  selectModelSet,
   type Provider,
+  type SkippedModel,
 } from "./runner.ts";
 import { auditResults } from "./auditor.ts";
 import {
+  buildBenchSummary,
   renderJson,
   renderMarkdown,
   reportFileStem,
@@ -57,6 +60,9 @@ export interface ParsedCliArgs {
   readonly temperature: number;
   readonly outDir: string | null;
   readonly cases: readonly string[];
+  readonly freeRpm: number;
+  readonly maxRetries: number;
+  readonly exclude: readonly string[];
 }
 
 export interface CliOutcome {
@@ -102,11 +108,18 @@ export function helpText(): string {
     "  --models <id,id>        Explicit model ids (repeatable, comma-separated).",
     "  --filter <substring>    Keep models whose id contains substring (case-insensitive).",
     "  --limit <n>             Keep at most n models after filtering.",
+    "  --exclude <substring>   Skip models whose id contains substring (repeatable,",
+    "                          comma-separated, case-insensitive). Toolcall models",
+    "                          (id contains \"toolcall\") are auto-skipped.",
     "  --cases <id,id>         Run only the listed case ids (repeatable, comma-separated).",
     "",
     "Execution:",
     "  --concurrency <n>       Max in-flight requests (default: 4).",
     "  --timeout <ms>          Per-request timeout in milliseconds (default: 30000).",
+    "  --max-retries <n>       Maximum HTTP attempts per request, including the",
+    "                          first (default: 5; retries 429/5xx/network only).",
+    "  --free-rpm <n>          Free-model request pace per minute, applied to model",
+    "                          ids containing \":free\" (default: 20).",
     "  --max-tokens <n>        Completion max_tokens (default: 400).",
     "  --temperature <num>     Completion temperature (default: 0).",
     "  --out <dir>             Report directory (default: bench/openrouter/reports).",
@@ -158,6 +171,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let temperature = 0;
   let outDir: string | null = null;
   const cases: string[] = [];
+  let freeRpm = 20;
+  let maxRetries = 5;
+  const exclude: string[] = [];
 
   let i = 0;
   while (i < argv.length) {
@@ -214,6 +230,15 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       case "--cases":
         cases.push(...splitList(value()));
         break;
+      case "--exclude":
+        exclude.push(...splitList(value()));
+        break;
+      case "--free-rpm":
+        freeRpm = parsePositiveInt(value(), "--free-rpm");
+        break;
+      case "--max-retries":
+        maxRetries = parsePositiveInt(value(), "--max-retries");
+        break;
       case "--filter":
         filter = value();
         break;
@@ -258,6 +283,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     temperature,
     outDir,
     cases,
+    freeRpm,
+    maxRetries,
+    exclude,
   };
 }
 
@@ -304,6 +332,9 @@ function buildConfig(args: ParsedCliArgs): BenchConfig {
     limit: args.limit,
     requestedModels: dedupe(args.models),
     requestedCases: dedupe(args.cases),
+    freeRpm: args.freeRpm,
+    maxRetries: args.maxRetries,
+    exclude: dedupe(args.exclude),
   };
 }
 
@@ -345,6 +376,16 @@ function resolveOutDir(args: ParsedCliArgs, cwd: string): string {
     : path.join(PACKAGE_DIR, "reports");
 }
 
+function failNoModels(skipped: readonly SkippedModel[]): never {
+  const detail =
+    skipped.length > 0
+      ? `; skipped: ${skipped.map((item) => `${item.id} (${item.reason})`).join("; ")}`
+      : "";
+  failUsage(
+    `no models selected (check --models/--filter/--limit/--exclude)${detail}`,
+  );
+}
+
 export async function runCli(
   argv: readonly string[],
   partialIO?: Partial<CliIO>,
@@ -369,20 +410,26 @@ export async function runCli(
       requestedModels: args.models,
       ...(args.filter !== null ? { filter: args.filter } : {}),
       ...(args.limit !== null ? { limit: args.limit } : {}),
+      exclude: args.exclude,
     };
     const outDir = resolveOutDir(args, io.cwd);
 
     let models: ModelInfo[];
+    let skipped: SkippedModel[] = [];
     let provider: Provider | null = null;
     let modelListSource: BenchPlan["modelListSource"];
     let planNote: string | null = null;
 
     if (args.dryRun) {
       if (providerKind === "mock") {
-        models = selectModels(MOCK_MODELS, selection);
+        const selected = selectModelSet(MOCK_MODELS, selection);
+        models = selected.selected;
+        skipped = selected.skipped;
         modelListSource = "mock_catalog";
       } else if (args.models.length > 0) {
-        models = selectModels([], selection);
+        const selected = selectModelSet([], selection);
+        models = selected.selected;
+        skipped = selected.skipped;
         modelListSource = "explicit_models";
       } else {
         models = [];
@@ -391,18 +438,20 @@ export async function runCli(
           "live model list is fetched only in a real --live run; pass --models for an exact offline plan";
       }
       if (models.length === 0 && args.models.length === 0 && providerKind === "mock") {
-        failUsage("no models selected (check --models/--filter/--limit)");
+        failNoModels(skipped);
       }
       if (models.length === 0 && args.models.length > 0) {
-        failUsage("no models selected (check --models/--filter/--limit)");
+        failNoModels(skipped);
       }
     } else if (providerKind === "mock") {
       provider = createMockProvider();
       const catalog = await provider.listModels();
-      models = selectModels(catalog, selection);
+      const selected = selectModelSet(catalog, selection);
+      models = selected.selected;
+      skipped = selected.skipped;
       modelListSource = "mock_catalog";
       if (models.length === 0) {
-        failUsage("no models selected (check --models/--filter/--limit)");
+        failNoModels(skipped);
       }
     } else {
       const envCredential = io.env["OPENROUTER_API_KEY"];
@@ -415,6 +464,8 @@ export async function runCli(
         apiKey: envCredential,
         baseUrl: OPENROUTER_BASE_URL,
         timeoutMs: args.timeoutMs,
+        maxAttempts: args.maxRetries,
+        freeRpm: args.freeRpm,
         ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {}),
       });
       let catalog: ModelInfo[];
@@ -424,10 +475,12 @@ export async function runCli(
         failRun(`failed to fetch OpenRouter model list: ${errorMessage(error)}`);
       }
       provider = liveProvider;
-      models = selectModels(catalog, selection);
+      const selected = selectModelSet(catalog, selection);
+      models = selected.selected;
+      skipped = selected.skipped;
       modelListSource = "live_model_list";
       if (models.length === 0) {
-        failUsage("no models selected (check --models/--filter/--limit)");
+        failNoModels(skipped);
       }
     }
 
@@ -441,6 +494,7 @@ export async function runCli(
       plannedRequests,
       modelListSource,
       note: planNote,
+      skipped,
     };
 
     if (args.dryRun) {
@@ -454,6 +508,11 @@ export async function runCli(
       io.stdout(
         `planned requests: ${modelListSource === "not_fetched_dry_run" ? "(depends on live model list)" : String(plannedRequests)}`,
       );
+      if (plan.skipped.length > 0) {
+        io.stdout(
+          `skipped models (${plan.skipped.length}): ${plan.skipped.map((item) => `${item.id} (${item.reason})`).join(", ")}`,
+        );
+      }
       if (plan.note !== null) {
         io.stdout(`note: ${plan.note}`);
       }
@@ -466,6 +525,7 @@ export async function runCli(
         cases: selectedCases,
         plan,
         results: [],
+        summary: null,
         audit: null,
       };
       const files = await writeReportFiles(outDir, report);
@@ -487,6 +547,7 @@ export async function runCli(
       temperature: args.temperature,
     });
     const audit = auditResults(results, selectedCases);
+    const summary = buildBenchSummary(results, audit);
     const report: BenchReport = {
       schemaVersion: 1,
       generatedAt,
@@ -496,15 +557,33 @@ export async function runCli(
       cases: selectedCases,
       plan,
       results,
+      summary,
       audit,
     };
     const files = await writeReportFiles(outDir, report);
 
     io.stdout(`provider: ${providerKind}`);
     io.stdout(`models: ${plan.models.join(", ")}`);
+    if (plan.skipped.length > 0) {
+      io.stdout(
+        `skipped models (${plan.skipped.length}): ${plan.skipped.map((item) => `${item.id} (${item.reason})`).join(", ")}`,
+      );
+    }
     io.stdout(`cases: ${selectedCases.length}`);
     io.stdout(`results: ${results.length}`);
-    io.stdout(`request errors: ${results.filter((result) => result.error !== null).length}`);
+    io.stdout(
+      `requests_total: ${summary.requests_total}, ok: ${summary.ok}, errors: ${summary.errors_total}`,
+    );
+    const errorsByType = Object.entries(summary.errors_by_type)
+      .filter(([, count]) => count > 0)
+      .map(([kind, count]) => `${kind}=${count}`)
+      .join(", ");
+    io.stdout(
+      `errors by type: ${errorsByType.length > 0 ? errorsByType : "(none)"}`,
+    );
+    io.stdout(
+      `request errors: ${results.filter((result) => !isSuccessfulResult(result)).length}`,
+    );
     for (const row of audit.summary) {
       io.stdout(
         `audit ${row.model}: verdict=${row.verdict} findings=${row.totalFindings} (${row.casesWithFindings}/${row.cases} cases with findings)`,

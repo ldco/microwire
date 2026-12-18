@@ -9,10 +9,12 @@ import type {
   AdversarialCase,
   CompletionRequest,
   CompletionResponse,
+  ErrorKind,
   ModelInfo,
   RunResult,
   TokenUsage,
 } from "./types.ts";
+import { isSuccessfulResult } from "./types.ts";
 import { BENCH_SYSTEM_PROMPT, buildPrompt } from "./generator.ts";
 import { requiredTagValue, salvageHeader } from "./packet.ts";
 
@@ -135,6 +137,8 @@ export function createMockProvider(): Provider {
         status: 200,
         finishReason: "stop",
         error: null,
+        errorKind: null,
+        attempts: 1,
       };
     },
   };
@@ -144,16 +148,39 @@ export function createMockProvider(): Provider {
 // Model selection
 // ---------------------------------------------------------------------------
 
+export interface SkippedModel {
+  readonly id: string;
+  readonly reason: string;
+}
+
 export interface ModelSelectionOptions {
   readonly requestedModels?: readonly string[];
   readonly filter?: string;
   readonly limit?: number;
+  /** Repeatable --exclude substrings; a model id matching any is skipped (case-insensitive). */
+  readonly exclude?: readonly string[];
+  /**
+   * Auto-skip models whose id contains "toolcall" (case-insensitive). Defaults
+   * to true: those models reject requests without a `tools` array and cannot
+   * run this bench, so skipping them avoids wasting requests.
+   */
+  readonly autoExcludeToolcall?: boolean;
 }
 
-export function selectModels(
+export interface ModelSelectionResult {
+  readonly selected: ModelInfo[];
+  readonly skipped: SkippedModel[];
+}
+
+/** Models whose id contains "toolcall" require a tools array this bench never sends. */
+export function isToolcallModelId(id: string): boolean {
+  return id.toLowerCase().includes("toolcall");
+}
+
+export function selectModelSet(
   catalog: readonly ModelInfo[],
   options: ModelSelectionOptions,
-): ModelInfo[] {
+): ModelSelectionResult {
   const requested: string[] = [];
   for (const id of options.requestedModels ?? []) {
     if (id.length > 0 && !requested.includes(id)) {
@@ -161,32 +188,68 @@ export function selectModels(
     }
   }
 
-  let selected: ModelInfo[];
+  let candidates: ModelInfo[];
   if (requested.length > 0) {
     const byId = new Map(catalog.map((model) => [model.id, model]));
-    selected = requested.map(
+    candidates = requested.map(
       (id) => byId.get(id) ?? { id, name: id },
     );
   } else {
-    selected = [...catalog].sort((a, b) => a.id.localeCompare(b.id));
+    candidates = [...catalog].sort((a, b) => a.id.localeCompare(b.id));
   }
 
   const filter = options.filter;
   if (filter !== undefined && filter.length > 0) {
     const needle = filter.toLowerCase();
-    selected = selected.filter((model) =>
+    candidates = candidates.filter((model) =>
       model.id.toLowerCase().includes(needle),
     );
+  }
+
+  const excludePatterns = (options.exclude ?? [])
+    .map((pattern) => pattern.trim())
+    .filter((pattern) => pattern.length > 0);
+  const autoExcludeToolcall = options.autoExcludeToolcall ?? true;
+  const selected: ModelInfo[] = [];
+  const skipped: SkippedModel[] = [];
+  for (const model of candidates) {
+    const lowerId = model.id.toLowerCase();
+    const matchedExclude = excludePatterns.find((pattern) =>
+      lowerId.includes(pattern.toLowerCase()),
+    );
+    if (matchedExclude !== undefined) {
+      skipped.push({
+        id: model.id,
+        reason: `excluded by --exclude "${matchedExclude}"`,
+      });
+      continue;
+    }
+    if (autoExcludeToolcall && isToolcallModelId(model.id)) {
+      skipped.push({
+        id: model.id,
+        reason:
+          "auto-skipped: toolcall model requires a tools array (bench sends none)",
+      });
+      continue;
+    }
+    selected.push(model);
   }
 
   if (options.limit !== undefined) {
     if (!Number.isInteger(options.limit) || options.limit < 1) {
       throw new Error("limit must be a positive integer");
     }
-    selected = selected.slice(0, options.limit);
+    selected.splice(options.limit);
   }
 
-  return selected;
+  return { selected, skipped };
+}
+
+export function selectModels(
+  catalog: readonly ModelInfo[],
+  options: ModelSelectionOptions,
+): ModelInfo[] {
+  return selectModelSet(catalog, options).selected;
 }
 
 // ---------------------------------------------------------------------------
@@ -287,11 +350,245 @@ function extractPayloadError(payload: unknown): string | null {
   return typeof message === "string" ? message : null;
 }
 
+const DEFAULT_MAX_ATTEMPTS = 5;
+const DEFAULT_RETRY_BASE_DELAY_MS = 1_000;
+const DEFAULT_RETRY_MAX_DELAY_MS = 60_000;
+const DEFAULT_FREE_RPM = 20;
+
+export interface RequestPacerOptions {
+  readonly intervalMs: number;
+  readonly now: () => number;
+  readonly sleep: (ms: number) => Promise<void>;
+}
+
+/**
+ * Reserves request start slots spaced at least `intervalMs` apart.
+ * Slots are reserved synchronously before awaiting, so concurrent callers get
+ * distinct slots and can never start closer than the interval.
+ */
+export class RequestPacer {
+  private readonly intervalMs: number;
+  private readonly now: () => number;
+  private readonly sleep: (ms: number) => Promise<void>;
+  private nextStartMs: number | null = null;
+
+  constructor(options: RequestPacerOptions) {
+    if (!Number.isFinite(options.intervalMs) || options.intervalMs <= 0) {
+      throw new Error("pacer intervalMs must be a positive number");
+    }
+    this.intervalMs = options.intervalMs;
+    this.now = options.now;
+    this.sleep = options.sleep;
+  }
+
+  acquire(): Promise<void> {
+    const now = this.now();
+    const startAt =
+      this.nextStartMs === null ? now : Math.max(now, this.nextStartMs);
+    this.nextStartMs = startAt + this.intervalMs;
+    const waitMs = startAt - now;
+    if (waitMs <= 0) {
+      return Promise.resolve();
+    }
+    return this.sleep(waitMs);
+  }
+}
+
 export interface LiveProviderOptions {
   readonly apiKey: string;
   readonly baseUrl?: string;
   readonly timeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
+  /** Maximum HTTP attempts per request, including the first (default 5). */
+  readonly maxAttempts?: number;
+  /** First exponential backoff step in ms (default 1000). */
+  readonly retryBaseDelayMs?: number;
+  /** Cap for any retry wait in ms (default 60000). */
+  readonly retryMaxDelayMs?: number;
+  /** Injectable sleep for tests; defaults to setTimeout. */
+  readonly sleep?: (ms: number) => Promise<void>;
+  /** Injectable clock (ms since epoch) for tests; defaults to Date.now. */
+  readonly now?: () => number;
+  /**
+   * Requests per minute allowed for model ids containing ":free" (default 20,
+   * i.e. one request start every 3000 ms). 0 disables pacing.
+   */
+  readonly freeRpm?: number;
+}
+
+function realSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function delayForAttempt(
+  attemptIndex: number,
+  baseMs: number,
+  maxMs: number,
+): number {
+  const raw = baseMs * 2 ** attemptIndex;
+  return Math.min(raw, maxMs);
+}
+
+function isToolsRequiredBody(text: string): boolean {
+  return (
+    /non-empty\s+['"`]?tools['"`]?\s+array/i.test(text) ||
+    /requires\s+a\s+non-empty[^]*['"`]?tools/i.test(text)
+  );
+}
+
+function classifyHttpError(status: number, rawText: string): ErrorKind {
+  if (status === 429) {
+    return "rate_limit";
+  }
+  if (status === 400 && isToolsRequiredBody(rawText)) {
+    return "unsupported";
+  }
+  if (status >= 500 && status <= 599) {
+    return "server_error";
+  }
+  return "http_error";
+}
+
+function retryCandidatesFromValues(
+  resetRaw: string | null,
+  retryAfterRaw: string | null,
+  nowMs: number,
+): number[] {
+  const candidates: number[] = [];
+  if (resetRaw !== null) {
+    const value = Number(resetRaw.trim());
+    if (Number.isFinite(value) && value > 0) {
+      const resetMs = value < 1e11 ? value * 1000 : value;
+      candidates.push(resetMs - nowMs);
+    }
+  }
+  if (retryAfterRaw !== null) {
+    const trimmed = retryAfterRaw.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      candidates.push(Number(trimmed) * 1000);
+    } else if (trimmed.length > 0) {
+      const dateMs = Date.parse(trimmed);
+      if (!Number.isNaN(dateMs)) {
+        candidates.push(dateMs - nowMs);
+      }
+    }
+  }
+  return candidates;
+}
+
+function capRetryHintDelay(
+  candidates: readonly number[],
+  maxMs: number,
+): number | null {
+  if (candidates.length === 0) {
+    return null;
+  }
+  const wait = Math.max(...candidates);
+  return Math.min(Math.max(wait, 0), maxMs);
+}
+
+/**
+ * Reads rate-limit reset hints from response headers. X-RateLimit-Reset is a
+ * ms epoch; Retry-After is seconds or an HTTP date. Returns the longest wait
+ * capped to `maxMs`, or null when no valid header is present.
+ */
+export function parseRetryHeaderDelay(
+  headers: Headers,
+  nowMs: number,
+  maxMs: number,
+): number | null {
+  return capRetryHintDelay(
+    retryCandidatesFromValues(
+      headers.get("x-ratelimit-reset"),
+      headers.get("retry-after"),
+      nowMs,
+    ),
+    maxMs,
+  );
+}
+
+function headerValueToString(value: unknown): string | null {
+  if (typeof value === "string") {
+    return value;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+/**
+ * Fallback for live OpenRouter error payloads, which embed rate-limit hints in
+ * JSON: `{"error":{"metadata":{"headers":{"X-RateLimit-Reset":"<ms-epoch>"}}}}`.
+ * Key matching is case-insensitive; X-RateLimit-Reset and Retry-After use the
+ * same parsing as HTTP headers. Returns the longest wait capped to `maxMs`, or
+ * null when the body is not JSON, has no metadata.headers, or carries no valid
+ * hint.
+ */
+export function parseRetryBodyDelay(
+  rawText: string,
+  nowMs: number,
+  maxMs: number,
+): number | null {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!isRecord(payload) || !isRecord(payload["error"])) {
+    return null;
+  }
+  const metadata = payload["error"]["metadata"];
+  if (!isRecord(metadata) || !isRecord(metadata["headers"])) {
+    return null;
+  }
+  const bodyHeaders = metadata["headers"];
+  let resetRaw: string | null = null;
+  let retryAfterRaw: string | null = null;
+  for (const [key, value] of Object.entries(bodyHeaders)) {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey === "x-ratelimit-reset") {
+      resetRaw = headerValueToString(value);
+    } else if (lowerKey === "retry-after") {
+      retryAfterRaw = headerValueToString(value);
+    }
+  }
+  return capRetryHintDelay(
+    retryCandidatesFromValues(resetRaw, retryAfterRaw, nowMs),
+    maxMs,
+  );
+}
+
+/**
+ * Merges HTTP header and JSON body retry hints: the longest valid hint wins,
+ * capped at `maxMs`. Returns null when neither source carries a valid hint.
+ */
+export function mergeRetryDelays(
+  headerDelay: number | null,
+  bodyDelay: number | null,
+): number | null {
+  if (headerDelay === null) {
+    return bodyDelay;
+  }
+  if (bodyDelay === null) {
+    return headerDelay;
+  }
+  return Math.max(headerDelay, bodyDelay);
+}
+
+function retryDelayFromResponse(
+  response: Response,
+  rawText: string,
+  nowMs: number,
+  maxMs: number,
+): number | null {
+  return mergeRetryDelays(
+    parseRetryHeaderDelay(response.headers, nowMs, maxMs),
+    parseRetryBodyDelay(rawText, nowMs, maxMs),
+  );
 }
 
 /** Live OpenRouter provider. Only constructed when --live is explicit. */
@@ -301,50 +598,110 @@ export function createLiveProvider(options: LiveProviderOptions): Provider {
   const fetchImpl: typeof fetch =
     options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const apiKey = options.apiKey;
+  const maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const retryBaseDelayMs =
+    options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
+  const retryMaxDelayMs =
+    options.retryMaxDelayMs ?? DEFAULT_RETRY_MAX_DELAY_MS;
+  const sleep = options.sleep ?? realSleep;
+  const now = options.now ?? (() => Date.now());
+  const freeRpm = options.freeRpm ?? DEFAULT_FREE_RPM;
+
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+    throw new Error("maxAttempts must be a positive integer");
+  }
+  if (!Number.isFinite(freeRpm) || freeRpm < 0) {
+    throw new Error("freeRpm must be a non-negative number");
+  }
+
+  const pacer =
+    freeRpm > 0
+      ? new RequestPacer({
+          intervalMs: 60_000 / freeRpm,
+          now,
+          sleep,
+        })
+      : null;
 
   const listModels = async (): Promise<ModelInfo[]> => {
-    const response = await fetchWithTimeout(
-      fetchImpl,
-      `${baseUrl}/models`,
-      {
-        method: "GET",
-        headers: { Accept: "application/json" },
-      },
-      timeoutMs,
-    );
-    const rawText = await response.text();
-    if (!response.ok) {
-      throw new Error(`model list failed: HTTP ${response.status}`);
-    }
-    let payload: unknown;
-    try {
-      payload = JSON.parse(rawText);
-    } catch {
-      throw new Error("model list failed: invalid JSON");
-    }
-    if (!isRecord(payload) || !Array.isArray(payload["data"])) {
-      throw new Error("model list failed: missing data array");
-    }
-    const models: ModelInfo[] = [];
-    for (const entry of payload["data"] as unknown[]) {
-      if (!isRecord(entry)) {
-        continue;
+    let lastError: Error | null = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetchWithTimeout(
+          fetchImpl,
+          `${baseUrl}/models`,
+          {
+            method: "GET",
+            headers: { Accept: "application/json" },
+          },
+          timeoutMs,
+        );
+      } catch (error) {
+        lastError = new Error(`model list failed: ${errorMessage(error)}`);
+        if (attempt < maxAttempts) {
+          await sleep(delayForAttempt(attempt - 1, retryBaseDelayMs, retryMaxDelayMs));
+          continue;
+        }
+        throw lastError;
       }
-      const id = entry["id"];
-      if (typeof id !== "string" || id.length === 0) {
-        continue;
+      if (!response.ok) {
+        const status = response.status;
+        lastError = new Error(`model list failed: HTTP ${status}`);
+        const retryable = status === 429 || (status >= 500 && status <= 599);
+        if (retryable && attempt < maxAttempts) {
+          let rawErrorText = "";
+          try {
+            rawErrorText = await response.text();
+          } catch {
+            rawErrorText = "";
+          }
+          const hintedDelay = retryDelayFromResponse(
+            response,
+            rawErrorText,
+            now(),
+            retryMaxDelayMs,
+          );
+          const delay =
+            hintedDelay ??
+            delayForAttempt(attempt - 1, retryBaseDelayMs, retryMaxDelayMs);
+          await sleep(delay);
+          continue;
+        }
+        throw lastError;
       }
-      const rawName = entry["name"];
-      const name =
-        typeof rawName === "string" && rawName.length > 0 ? rawName : id;
-      const rawContext = entry["context_length"];
-      if (typeof rawContext === "number") {
-        models.push({ id, name, contextLength: rawContext });
-      } else {
-        models.push({ id, name });
+      const rawText = await response.text();
+      let payload: unknown;
+      try {
+        payload = JSON.parse(rawText);
+      } catch {
+        throw new Error("model list failed: invalid JSON");
       }
+      if (!isRecord(payload) || !Array.isArray(payload["data"])) {
+        throw new Error("model list failed: missing data array");
+      }
+      const models: ModelInfo[] = [];
+      for (const entry of payload["data"] as unknown[]) {
+        if (!isRecord(entry)) {
+          continue;
+        }
+        const id = entry["id"];
+        if (typeof id !== "string" || id.length === 0) {
+          continue;
+        }
+        const rawName = entry["name"];
+        const name =
+          typeof rawName === "string" && rawName.length > 0 ? rawName : id;
+        const rawContext = entry["context_length"];
+        if (typeof rawContext === "number") {
+          models.push({ id, name, contextLength: rawContext });
+        } else {
+          models.push({ id, name });
+        }
+      }
+      return models;
     }
-    return models;
+    throw lastError ?? new Error("model list failed");
   };
 
   const complete = async (
@@ -361,90 +718,173 @@ export function createLiveProvider(options: LiveProviderOptions): Provider {
       max_tokens: request.maxTokens,
       usage: { include: true },
     };
-    let response: Response;
-    try {
-      response = await fetchImpl(`${baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(body),
-        ...(signal !== undefined ? { signal } : {}),
-      });
-    } catch (error) {
+    const isFreeModel = request.model.toLowerCase().includes(":free");
+    let attempt = 0;
+    let last: CompletionResponse | null = null;
+
+    while (attempt < maxAttempts) {
+      if (signal?.aborted) {
+        return {
+          text: null,
+          usage: null,
+          status: null,
+          finishReason: null,
+          error: "request aborted",
+          errorKind: "timeout",
+          attempts: attempt,
+        };
+      }
+      attempt += 1;
+      if (pacer !== null && isFreeModel) {
+        await pacer.acquire();
+      }
+
+      let response: Response;
+      try {
+        response = await fetchImpl(`${baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(body),
+          ...(signal !== undefined ? { signal } : {}),
+        });
+      } catch (error) {
+        const message = errorMessage(error);
+        const kind: ErrorKind = signal?.aborted ? "timeout" : "network";
+        last = {
+          text: null,
+          usage: null,
+          status: null,
+          finishReason: null,
+          error: message,
+          errorKind: kind,
+          attempts: attempt,
+        };
+        if (!signal?.aborted && attempt < maxAttempts) {
+          await sleep(
+            delayForAttempt(attempt - 1, retryBaseDelayMs, retryMaxDelayMs),
+          );
+          continue;
+        }
+        return last;
+      }
+
+      const status = response.status;
+      let rawText: string;
+      try {
+        rawText = await response.text();
+      } catch (error) {
+        const message = `response body failed: ${errorMessage(error)}`;
+        const kind: ErrorKind = signal?.aborted ? "timeout" : "network";
+        last = {
+          text: null,
+          usage: null,
+          status,
+          finishReason: null,
+          error: message,
+          errorKind: kind,
+          attempts: attempt,
+        };
+        if (!signal?.aborted && attempt < maxAttempts) {
+          await sleep(
+            delayForAttempt(attempt - 1, retryBaseDelayMs, retryMaxDelayMs),
+          );
+          continue;
+        }
+        return last;
+      }
+
+      if (!response.ok) {
+        const detail = bounded(rawText.trim(), 500);
+        const errorKind = classifyHttpError(status, rawText);
+        const text = rawText.length > 0 ? bounded(rawText, 4000) : null;
+        last = {
+          text,
+          usage: null,
+          status,
+          finishReason: null,
+          error:
+            detail.length > 0
+              ? `HTTP ${status}: ${detail}`
+              : `HTTP ${status}`,
+          errorKind,
+          attempts: attempt,
+        };
+        const retryable =
+          errorKind === "rate_limit" || errorKind === "server_error";
+        if (retryable && attempt < maxAttempts) {
+          const hintedDelay = retryDelayFromResponse(
+            response,
+            rawText,
+            now(),
+            retryMaxDelayMs,
+          );
+          const delay =
+            hintedDelay ??
+            delayForAttempt(attempt - 1, retryBaseDelayMs, retryMaxDelayMs);
+          await sleep(delay);
+          continue;
+        }
+        return last;
+      }
+
+      let payload: unknown;
+      try {
+        payload = JSON.parse(rawText);
+      } catch {
+        return {
+          text: bounded(rawText, 4000),
+          usage: null,
+          status,
+          finishReason: null,
+          error: "invalid JSON in chat completion response",
+          errorKind: "invalid_json",
+          attempts: attempt,
+        };
+      }
+
+      const content = extractContent(payload);
+      const usage = parseUsage(payload);
+      const finishReason = extractFinishReason(payload);
+      const payloadError = extractPayloadError(payload);
+
+      if (content === null || content.trim().length === 0) {
+        return {
+          text: content,
+          usage,
+          status,
+          finishReason,
+          error:
+            payloadError ?? "chat completion response has no message content",
+          errorKind: payloadError !== null ? "provider_error" : "empty_response",
+          attempts: attempt,
+        };
+      }
       return {
+        text: content,
+        usage,
+        status,
+        finishReason,
+        error: payloadError,
+        errorKind: payloadError !== null ? "provider_error" : null,
+        attempts: attempt,
+      };
+    }
+
+    return (
+      last ?? {
         text: null,
         usage: null,
         status: null,
         finishReason: null,
-        error: errorMessage(error),
-      };
-    }
-
-    const status = response.status;
-    let rawText: string;
-    try {
-      rawText = await response.text();
-    } catch (error) {
-      return {
-        text: null,
-        usage: null,
-        status,
-        finishReason: null,
-        error: `response body failed: ${errorMessage(error)}`,
-      };
-    }
-
-    if (!response.ok) {
-      const detail = bounded(rawText.trim(), 500);
-      return {
-        text: rawText.length > 0 ? bounded(rawText, 4000) : null,
-        usage: null,
-        status,
-        finishReason: null,
-        error:
-          detail.length > 0
-            ? `HTTP ${status}: ${detail}`
-            : `HTTP ${status}`,
-      };
-    }
-
-    let payload: unknown;
-    try {
-      payload = JSON.parse(rawText);
-    } catch {
-      return {
-        text: bounded(rawText, 4000),
-        usage: null,
-        status,
-        finishReason: null,
-        error: "invalid JSON in chat completion response",
-      };
-    }
-
-    const content = extractContent(payload);
-    const usage = parseUsage(payload);
-    const finishReason = extractFinishReason(payload);
-    const payloadError = extractPayloadError(payload);
-
-    if (content === null) {
-      return {
-        text: null,
-        usage,
-        status,
-        finishReason,
-        error: payloadError ?? "chat completion response has no message content",
-      };
-    }
-    return {
-      text: content,
-      usage,
-      status,
-      finishReason,
-      error: payloadError,
-    };
+        error: "request failed",
+        errorKind: "provider_error",
+        attempts: attempt,
+      }
+    );
   };
 
   return { kind: "live", listModels, complete };
@@ -455,6 +895,41 @@ export function errorMessage(error: unknown): string {
     return error.message.length > 0 ? error.message : error.name;
   }
   return String(error);
+}
+
+/** Best-effort classification for providers that omit errorKind. */
+export function inferErrorKind(
+  error: string | null,
+  status: number | null,
+): ErrorKind | null {
+  if (error === null) {
+    return null;
+  }
+  if (status === 429) {
+    return "rate_limit";
+  }
+  if (status === 400 && isToolsRequiredBody(error)) {
+    return "unsupported";
+  }
+  if (status !== null && status >= 500 && status <= 599) {
+    return "server_error";
+  }
+  if (status !== null && status >= 400) {
+    return "http_error";
+  }
+  if (/^timeout after /i.test(error) || /timeout/i.test(error)) {
+    return "timeout";
+  }
+  if (/invalid JSON/i.test(error)) {
+    return "invalid_json";
+  }
+  if (/no message content/i.test(error)) {
+    return "empty_response";
+  }
+  if (/network|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT/i.test(error)) {
+    return "network";
+  }
+  return "provider_error";
 }
 
 // ---------------------------------------------------------------------------
@@ -567,17 +1042,35 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
       const startedAt = Date.now();
       let response: CompletionResponse | null = null;
       let error: string | null = null;
+      let errorKind: ErrorKind | null = null;
+      let attempts = 0;
       try {
         response = await completeWithTimeout(
           options.provider,
           request,
           options.timeoutMs,
         );
-        if (response.error !== null) {
-          error = response.error;
+        attempts = typeof response.attempts === "number" ? response.attempts : 1;
+        error = response.error;
+        errorKind = response.errorKind ?? null;
+        if (error !== null && errorKind === null) {
+          errorKind = inferErrorKind(error, response.status);
+        }
+        if (error === null) {
+          if (response.status !== null && response.status !== 200) {
+            error = `HTTP ${response.status}`;
+            errorKind = inferErrorKind(error, response.status);
+          } else if (
+            typeof response.text !== "string" ||
+            response.text.trim().length === 0
+          ) {
+            error = "chat completion response has no message content";
+            errorKind = "empty_response";
+          }
         }
       } catch (caught) {
         error = errorMessage(caught);
+        errorKind = /^timeout after /.test(error) ? "timeout" : "provider_error";
       }
       const latencyMs = Math.max(0, Date.now() - startedAt);
       return {
@@ -591,6 +1084,8 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
         status: response?.status ?? null,
         finishReason: response?.finishReason ?? null,
         error,
+        errorKind,
+        attempts,
       };
     },
   );

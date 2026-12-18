@@ -183,6 +183,8 @@ test("runner: bounded concurrency is respected deterministically", async () => {
         status: 200,
         finishReason: "stop",
         error: null,
+        errorKind: null,
+        attempts: 1,
       };
     },
   };
@@ -224,6 +226,8 @@ test("runner: per-request timeout and errors are recorded per model/case", async
         status: 200,
         finishReason: "stop",
         error: null,
+        errorKind: null,
+        attempts: 1,
       };
     },
   };
@@ -325,6 +329,7 @@ test("runner: live provider parses injected fetch responses without network", as
     apiKey: offlineFixtureCredential,
     fetchImpl: fakeFetch,
     timeoutMs: 500,
+    maxAttempts: 1,
   });
   const catalog = await provider.listModels();
   assert.equal(catalog.length, 1);

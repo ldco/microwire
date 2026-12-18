@@ -204,6 +204,8 @@ test("auditor: summary counts findings per rule with no invented scores", () => 
       status: 200,
       finishReason: "stop",
       error: null,
+      errorKind: null,
+      attempts: 1,
     },
     {
       model: "m-bad",
@@ -216,6 +218,8 @@ test("auditor: summary counts findings per rule with no invented scores", () => 
       status: 200,
       finishReason: "stop",
       error: null,
+      errorKind: null,
+      attempts: 1,
     },
     {
       model: "m-bad",
@@ -229,6 +233,8 @@ test("auditor: summary counts findings per rule with no invented scores", () => 
       status: 200,
       finishReason: "stop",
       error: null,
+      errorKind: null,
+      attempts: 1,
     },
   ];
   const report = auditResults(results, cases);
