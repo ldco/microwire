@@ -54,6 +54,85 @@ test("generator: fixed set is deterministic and metadata is well-formed", () => 
   assert.ok(BENCH_SYSTEM_PROMPT.length > 0);
 });
 
+test("generator: protocol packets carry the answer contract in-language", () => {
+  const cases = generateCases();
+  assert.equal(cases.length, 15);
+  for (const item of cases) {
+    assert.ok(
+      item.packet.includes("out=mw_line:OK|ERR"),
+      `${item.id} missing out=mw_line:OK|ERR`,
+    );
+    assert.ok(
+      item.packet.includes("on_invalid=return_ERR_only"),
+      `${item.id} missing on_invalid=return_ERR_only`,
+    );
+    assert.ok(
+      item.packet.includes("err_codes=E_PARSE|E_SCHEMA|E_MISSING"),
+      `${item.id} missing err_codes`,
+    );
+    assert.equal(
+      (item.packet.match(/on_invalid=/g) ?? []).length,
+      1,
+      `${item.id} duplicates on_invalid`,
+    );
+    assert.equal(
+      (item.packet.match(/err_codes=/g) ?? []).length,
+      1,
+      `${item.id} duplicates err_codes`,
+    );
+    assert.equal(
+      (item.packet.match(/(?:^|\|)must=/g) ?? []).length,
+      1,
+      `${item.id} must= field count`,
+    );
+    assert.equal(buildRawPrompt(item), item.packet);
+
+    if (item.id === "missing_goal_task") {
+      assert.ok(!item.packet.includes("goal="), "missing_goal_task must omit goal=");
+    } else {
+      assert.ok(
+        item.packet.includes("goal=validate_packet"),
+        `${item.id} missing goal=validate_packet`,
+      );
+    }
+  }
+
+  const byCase = (id: string) => byId(cases, id);
+  assert.ok(
+    byCase("tbl_row_col_mismatch").packet.includes(
+      "@tbl=reqs(id,prio,spec)//R01,P0",
+    ),
+  );
+  assert.ok(
+    byCase("tbl_delta_unknown_row").packet.includes("~R99.status=done"),
+  );
+  assert.ok(
+    byCase("tbl_delta_unknown_column").packet.includes("~R01.missing=done"),
+  );
+  assert.ok(
+    byCase("only_input_data_top_level_missing_in").packet.includes(
+      "|only_input_data=1",
+    ),
+  );
+  assert.ok(
+    !byCase("only_input_data_top_level_missing_in").packet.includes("|in="),
+  );
+  assert.ok(
+    byCase("only_input_data_with_tbl_missing_in").packet.includes(
+      "@tbl=items(id,val)//R01,alpha",
+    ),
+  );
+  assert.ok(
+    !byCase("only_input_data_with_tbl_missing_in").packet.includes("|in="),
+  );
+  assert.ok(
+    byCase("newline_in_packet").packet.includes('sum="line1\nline2"'),
+  );
+  assert.ok(
+    byCase("unclosed_quote").packet.endsWith('sum="never closed'),
+  );
+});
+
 test("generator: escaped quotes cover both backslash and doubled forms", () => {
   const cases = generateCases();
   const backslash = byId(cases, "escaped_quotes_backslash");
