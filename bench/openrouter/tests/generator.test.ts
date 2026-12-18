@@ -72,7 +72,7 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
     const id = packetField(item.packet, "id");
     const priority = packetField(item.packet, "p");
     const replyOk = `reply_ok="@H=1|f=${to}|t=${from}|id=${id}|op=OK|p=${priority}|m=min|d=m>m"`;
-    const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${id}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""`;
+    const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${id}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=<MSG>"`;
     assert.ok(
       item.packet.includes(`out="mw_line:OK|ERR"|${replyOk}|${replyErr}`),
       `${item.id} missing concrete reply_ok=/reply_err= after out="mw_line:OK|ERR"`,
@@ -128,7 +128,7 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
 
   assert.ok(
     byId(cases, "spec_exemplar_valid").packet.includes(
-      '|reply_ok="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=OK|p=3|m=min|d=m>m"|reply_err="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=ERR|p=3|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""',
+      '|reply_ok="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=OK|p=3|m=min|d=m>m"|reply_err="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=ERR|p=3|m=min|d=m>m|err=<CODE>|msg=<MSG>"',
     ),
     "spec_exemplar_valid concrete reply templates mismatch",
   );

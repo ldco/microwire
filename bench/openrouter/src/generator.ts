@@ -74,7 +74,7 @@ function makeCase(input: {
   const packetId = field("id");
   const priority = field("p");
   const replyOk = `reply_ok="@H=1|f=${to}|t=${from}|id=${packetId}|op=OK|p=${priority}|m=min|d=m>m"`;
-  const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${packetId}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""`;
+  const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${packetId}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=<MSG>"`;
   return {
     id: input.id,
     category: input.category,
