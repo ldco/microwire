@@ -49,7 +49,7 @@ function instruction(notes: readonly string[]): string {
 }
 
 const RULES_FIELD =
-  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING"';
+  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING; reply_ok/reply_err -> answer: exactly one line, the reply_ok= string for a valid packet or reply_err= with <CODE>/<MSG> substituted for an ERR packet; copy it literally (f/t as written: already swapped vs the incoming header); no prefix (no OK:/ERR:), no prose, no markdown"';
 
 function makeCase(input: {
   id: string;
@@ -96,7 +96,7 @@ function makeCase(input: {
 // Based on the SPEC §7 exemplar (`mw_v121_spec_check_1`) with the in-language
 // answer contract; valid even though only_input_data=1 appears inside must=
 // without in=, and must= already carries on_invalid and err_codes.
-const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
+const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; reply f/t are always swapped vs incoming (reply f = incoming t, reply t = incoming f); also on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
 
 const NEWLINE_PACKET =
   '@H=1|f=arch|t=coder|id=newline_in_packet|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="line1\nline2"';

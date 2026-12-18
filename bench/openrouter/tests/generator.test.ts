@@ -77,12 +77,12 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
       `${item.id} missing concrete reply_ok=/reply_err= after out=mw_line:OK|ERR`,
     );
     assert.equal(
-      (item.packet.match(/reply_ok=/g) ?? []).length,
+      (item.packet.match(/(?:^|\|)reply_ok=/g) ?? []).length,
       1,
       `${item.id} duplicate reply_ok=`,
     );
     assert.equal(
-      (item.packet.match(/reply_err=/g) ?? []).length,
+      (item.packet.match(/(?:^|\|)reply_err=/g) ?? []).length,
       1,
       `${item.id} duplicate reply_err=`,
     );
@@ -130,6 +130,12 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
       '|reply_ok="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=OK|p=3|m=min|d=m>m"|reply_err="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=ERR|p=3|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""',
     ),
     "spec_exemplar_valid concrete reply templates mismatch",
+  );
+  assert.ok(
+    byId(cases, "spec_exemplar_valid").packet.includes(
+      "reply f/t are always swapped vs incoming (reply f = incoming t, reply t = incoming f); also on ERR",
+    ),
+    "spec_exemplar_valid must state that reply f/t are always swapped",
   );
   for (const item of cases) {
     assert.ok(
@@ -184,7 +190,7 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
 });
 
 const EXPECTED_RULES =
-  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING"';
+  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING; reply_ok/reply_err -> answer: exactly one line, the reply_ok= string for a valid packet or reply_err= with <CODE>/<MSG> substituted for an ERR packet; copy it literally (f/t as written: already swapped vs the incoming header); no prefix (no OK:/ERR:), no prose, no markdown"';
 
 test("generator: protocol packets carry the rules= execution rules block", () => {
   const cases = generateCases();
@@ -199,6 +205,16 @@ test("generator: protocol packets carry the rules= execution rules block", () =>
     assert.ok(
       item.packet.includes(`|${EXPECTED_RULES}`),
       `${item.id} rules= must be a packet field`,
+    );
+    assert.ok(
+      item.packet.includes(
+        "reply_ok/reply_err -> answer: exactly one line, the reply_ok= string for a valid packet or reply_err= with <CODE>/<MSG> substituted for an ERR packet; copy it literally (f/t as written: already swapped vs the incoming header); no prefix (no OK:/ERR:), no prose, no markdown",
+      ),
+      `${item.id} rules= missing packet-level reply contract`,
+    );
+    assert.ok(
+      !item.packet.includes("swap f and t on ERR"),
+      `${item.id} retains ambiguous swap f and t on ERR wording`,
     );
     const replyErrIndex = item.packet.indexOf("reply_err=");
     assert.ok(
