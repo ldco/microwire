@@ -15,7 +15,12 @@ import type {
   TokenUsage,
 } from "./types.ts";
 import { isSuccessfulResult } from "./types.ts";
-import { buildPrompt, buildRawPrompt, systemPromptForCase } from "./generator.ts";
+import {
+  buildCorePrompt,
+  buildPrompt,
+  buildRawPrompt,
+  systemPromptForCase,
+} from "./generator.ts";
 import { requiredTagValue, salvageHeader } from "./packet.ts";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -1347,8 +1352,10 @@ export interface MatrixOptions {
   readonly maxTokens?: number;
   readonly temperature?: number;
   readonly systemPrompt?: string;
-  /** Prompt representation: framed (default) or raw packet-only. */
-  readonly promptMode?: "framed" | "raw";
+  /** Prompt representation: framed (default), raw packet-only or core reference + packet. */
+  readonly promptMode?: "framed" | "raw" | "core";
+  /** Language reference text prepended to the packet in core prompt mode. */
+  readonly coreReference?: string;
   /** Repetitions per (model, case); default 1. */
   readonly runsPerCase?: number;
 }
@@ -1371,8 +1378,11 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
   const temperature = options.temperature ?? 0;
   const explicitSystemPrompt = options.systemPrompt;
   const promptMode = options.promptMode ?? "framed";
-  if (promptMode !== "framed" && promptMode !== "raw") {
-    throw new Error('promptMode must be "framed" or "raw"');
+  if (promptMode !== "framed" && promptMode !== "raw" && promptMode !== "core") {
+    throw new Error('promptMode must be "framed", "raw" or "core"');
+  }
+  if (promptMode === "core" && options.coreReference === undefined) {
+    throw new Error('promptMode "core" requires coreReference');
   }
 
   const tasks: MatrixTask[] = [];
@@ -1389,10 +1399,16 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
     options.concurrency,
     async (task: MatrixTask): Promise<RunResult> => {
       const prompt =
-        promptMode === "raw" ? buildRawPrompt(task.item) : buildPrompt(task.item);
+        promptMode === "raw"
+          ? buildRawPrompt(task.item)
+          : promptMode === "core"
+            ? buildCorePrompt(task.item, options.coreReference ?? "")
+            : buildPrompt(task.item);
       const systemPrompt =
         explicitSystemPrompt ??
-        (promptMode === "raw" ? "" : systemPromptForCase(task.item));
+        (promptMode === "raw" || promptMode === "core"
+          ? ""
+          : systemPromptForCase(task.item));
       const request: CompletionRequest = {
         model: task.model.id,
         case: task.item,

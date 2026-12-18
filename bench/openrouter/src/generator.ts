@@ -48,9 +48,6 @@ function instruction(notes: readonly string[]): string {
   return [BASE_INSTRUCTION, ...notes].join(" ");
 }
 
-const RULES_FIELD =
-  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING; reply_ok/reply_err -> answer: exactly one line, the reply_ok= string for a valid packet or reply_err= with <CODE>/<MSG> substituted for an ERR packet; copy it literally (f/t as written: already swapped vs the incoming header); no prefix (no OK:/ERR:), no prose, no markdown"';
-
 function makeCase(input: {
   id: string;
   category: string;
@@ -84,7 +81,7 @@ function makeCase(input: {
     expected: input.expected,
     packet: input.packet.replace(
       "out=mw_line:OK|ERR",
-      `out=mw_line:OK|ERR|${replyOk}|${replyErr}|${RULES_FIELD}`,
+      `out=mw_line:OK|ERR|${replyOk}|${replyErr}`,
     ),
     instruction: instruction(baseNotes),
     rationale: input.rationale,
@@ -717,6 +714,14 @@ export function buildPrompt(item: AdversarialCase): string {
 /** Raw-packet-only representation for prompt-format ablation runs. */
 export function buildRawPrompt(item: AdversarialCase): string {
   return item.packet;
+}
+
+/** Language reference plus raw packet for core-prompt runs. */
+export function buildCorePrompt(
+  item: AdversarialCase,
+  coreReference: string,
+): string {
+  return `${coreReference}\n\n${item.packet}`;
 }
 
 /** Case-level prompt metadata for reports. */

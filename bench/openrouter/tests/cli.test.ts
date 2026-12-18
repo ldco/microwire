@@ -411,6 +411,7 @@ test("cli: live run with injected fetch uses env key without leaking it", async 
 test("cli: --prompt raw sends packet only and --system overrides system prompt", async () => {
   const rawOut = await tempDir();
   const systemOut = await tempDir();
+  const coreOut = await tempDir();
   try {
     const offlineCredential = "offline-dummy-credential";
     const requests: Array<{
@@ -521,9 +522,50 @@ test("cli: --prompt raw sends packet only and --system overrides system prompt",
       { role: "system", content: "CUSTOM SYSTEM" },
       { role: "user", content: buildPrompt(item) },
     ]);
+
+    const coreStdout = linesSink();
+    const coreStderr = linesSink();
+    const coreOutcome = await runCli(
+      [
+        "--live",
+        "--models",
+        "fake/model",
+        "--cases",
+        "unclosed_quote",
+        "--prompt",
+        "core",
+        "--out",
+        coreOut,
+      ],
+      {
+        cwd: PACKAGE_DIR,
+        env: { OPENROUTER_API_KEY: offlineCredential },
+        stdout: coreStdout.write,
+        stderr: coreStderr.write,
+        fetchImpl: fakeFetch,
+        now: () => FIXED_NOW,
+      },
+    );
+    assert.equal(coreOutcome.exitCode, 0);
+    assert.deepEqual(coreStderr.lines, []);
+    assert.ok(coreOutcome.report !== null);
+    assert.equal(coreOutcome.report.config.promptMode, "core");
+    assert.ok(coreStdout.lines.includes("prompt_mode: core"));
+    const coreText = await readFile(path.join(REPO_ROOT, "docs", "CORE.md"), "utf8");
+    const coreMessages = requests[2]?.messages;
+    assert.ok(coreMessages !== undefined && coreMessages.length === 1);
+    assert.equal(coreMessages[0]?.role, "user");
+    const coreContent = coreMessages[0]?.content ?? "";
+    assert.ok(coreContent.startsWith(coreText));
+    assert.equal(
+      coreContent.slice(coreText.length, coreText.length + 2),
+      "\n\n",
+    );
+    assert.equal(coreContent.slice(coreText.length + 2), item.packet);
   } finally {
     await rm(rawOut, { recursive: true, force: true });
     await rm(systemOut, { recursive: true, force: true });
+    await rm(coreOut, { recursive: true, force: true });
   }
 });
 
@@ -909,7 +951,7 @@ test("cli: argument validation errors exit with code 2", async () => {
     const helpText = helpStdout.lines.join("\n");
     assert.ok(helpText.includes("Usage: node src/cli.ts"));
     assert.ok(helpText.includes("--reaudit <report.json>"));
-    assert.ok(helpText.includes("--prompt <raw|framed>"));
+    assert.ok(helpText.includes("--prompt <framed|raw|core>"));
     assert.ok(helpText.includes("--system <text>"));
     assert.deepEqual(helpStderr.lines, []);
     assert.deepEqual(help.files, []);

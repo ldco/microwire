@@ -14,6 +14,7 @@ import {
   type Provider,
 } from "../src/runner.ts";
 import {
+  buildCorePrompt,
   buildPrompt,
   buildRawPrompt,
   generateCases,
@@ -186,6 +187,32 @@ test("runner: promptMode raw sends packet only without system; framed keeps defa
   assert.equal(captured[1]?.systemPrompt, systemPromptForCase(item));
   assert.equal(captured[2]?.prompt, item.packet);
   assert.equal(captured[2]?.systemPrompt, "CUSTOM SYSTEM");
+
+  await runMatrix({
+    provider,
+    models,
+    cases,
+    concurrency: 1,
+    timeoutMs: 1000,
+    promptMode: "core",
+    coreReference: "CORE REFERENCE",
+  });
+  await runMatrix({
+    provider,
+    models,
+    cases,
+    concurrency: 1,
+    timeoutMs: 1000,
+    promptMode: "core",
+    coreReference: "CORE REFERENCE",
+    systemPrompt: "CUSTOM SYSTEM",
+  });
+  assert.equal(captured.length, 5);
+  assert.equal(captured[3]?.prompt, buildCorePrompt(item, "CORE REFERENCE"));
+  assert.equal(captured[3]?.prompt, `CORE REFERENCE\n\n${item.packet}`);
+  assert.equal(captured[3]?.systemPrompt, "");
+  assert.equal(captured[4]?.prompt, buildCorePrompt(item, "CORE REFERENCE"));
+  assert.equal(captured[4]?.systemPrompt, "CUSTOM SYSTEM");
 });
 
 test("runner: live provider omits system message when systemPrompt is empty", async () => {

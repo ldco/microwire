@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import {
   BASE_INSTRUCTION,
   BENCH_SYSTEM_PROMPT,
+  buildCorePrompt,
   buildPrompt,
   buildRawPrompt,
   generateCases,
@@ -189,46 +190,16 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
   }
 });
 
-const EXPECTED_RULES =
-  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; top-level only_input_data=1 without in= -> E_MISSING; reply_ok/reply_err -> answer: exactly one line, the reply_ok= string for a valid packet or reply_err= with <CODE>/<MSG> substituted for an ERR packet; copy it literally (f/t as written: already swapped vs the incoming header); no prefix (no OK:/ERR:), no prose, no markdown"';
-
-test("generator: protocol packets carry the rules= execution rules block", () => {
+test("generator: protocol packets omit rules= field", () => {
   const cases = generateCases();
   assert.equal(cases.length, 15);
-  assert.ok(EXPECTED_RULES.includes("top-level only_input_data=1 without in="));
   for (const item of cases) {
-    const rulesIndex = item.packet.indexOf(EXPECTED_RULES);
     assert.ok(
-      rulesIndex >= 0,
-      `${item.id} missing rules= execution rules block`,
-    );
-    assert.ok(
-      item.packet.includes(`|${EXPECTED_RULES}`),
-      `${item.id} rules= must be a packet field`,
-    );
-    assert.ok(
-      item.packet.includes(
-        "reply_ok/reply_err -> answer: exactly one line, the reply_ok= string for a valid packet or reply_err= with <CODE>/<MSG> substituted for an ERR packet; copy it literally (f/t as written: already swapped vs the incoming header); no prefix (no OK:/ERR:), no prose, no markdown",
-      ),
-      `${item.id} rules= missing packet-level reply contract`,
-    );
-    assert.ok(
-      !item.packet.includes("swap f and t on ERR"),
-      `${item.id} retains ambiguous swap f and t on ERR wording`,
-    );
-    const replyErrIndex = item.packet.indexOf("reply_err=");
-    assert.ok(
-      replyErrIndex >= 0 && replyErrIndex < rulesIndex,
-      `${item.id} rules= must follow reply_err=`,
-    );
-    assert.equal(
-      (item.packet.match(/(?:^|\|)rules=/g) ?? []).length,
-      1,
-      `${item.id} duplicate rules=`,
+      !/(?:^|\|)rules=/.test(item.packet),
+      `${item.id} must not carry rules= field`,
     );
     assert.equal(buildRawPrompt(item), item.packet);
   }
-
 });
 
 test("generator: text packets carry the rules= contract at the packet end", () => {
@@ -454,6 +425,14 @@ test("generator: prompt builders carry explicit wording and raw representation",
       "line breaks and text of this prompt, including the markers, are NOT part of the packet",
     ),
   );
+});
+
+test("generator: core prompt prepends reference and packet after a blank line", () => {
+  const item = byId(generateCases(), "spec_exemplar_valid");
+  const coreReference = "# MW CORE v1.3.0\nreference text\n";
+  const prompt = buildCorePrompt(item, coreReference);
+  assert.ok(prompt.startsWith(coreReference));
+  assert.equal(prompt, `${coreReference}\n\n${item.packet}`);
 });
 
 test("generator: hardened prompt wording covers ERR shape, text sections, tag and code rules", () => {

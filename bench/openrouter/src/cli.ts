@@ -57,6 +57,13 @@ const PACKAGE_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
+const CORE_REFERENCE_PATH = path.resolve(
+  PACKAGE_DIR,
+  "..",
+  "..",
+  "docs",
+  "CORE.md",
+);
 
 export interface CliIO {
   readonly cwd: string;
@@ -86,7 +93,7 @@ export interface ParsedCliArgs {
   readonly maxRetries: number;
   readonly exclude: readonly string[];
   readonly reasoning: "off" | "default";
-  readonly promptMode: "framed" | "raw";
+  readonly promptMode: "framed" | "raw" | "core";
   readonly systemPrompt: string | null;
   readonly runsPerCase: number;
   readonly gate: boolean;
@@ -158,13 +165,15 @@ export function helpText(): string {
     "                          Live requests only: \"off\" sends reasoning.enabled=false",
     "                          so reasoning models spend max_tokens on content",
     "                          (default: default).",
-    "  --prompt <raw|framed>   Prompt mode: framed sends the instruction plus the",
+    "  --prompt <framed|raw|core>",
+    "                          Prompt mode: framed sends the instruction plus the",
     "                          packet with a per-suite system prompt; raw sends only",
-    "                          the packet text and omits the system message by",
-    "                          default (default: framed).",
+    "                          the packet text; core sends docs/CORE.md followed by",
+    "                          the packet and omits the system message by default",
+    "                          (default: framed).",
     "  --system <text>         Override the system prompt for every case.",
-    "                          With --prompt raw and no --system, no system",
-    "                          message is sent.",
+    "                          With --prompt raw/core and no --system, no",
+    "                          system message is sent.",
     "  --runs-per-case <n>     Repeat every (model, case) n times (default: 1).",
     "                          Results carry runIndex 1..n; plannedRequests = models x cases x n.",
     "  --out <dir>             Report directory for run/reaudit output (default: bench/openrouter/reports).",
@@ -227,7 +236,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let maxRetries = 5;
   const exclude: string[] = [];
   let reasoning: "off" | "default" = "default";
-  let promptMode: "framed" | "raw" = "framed";
+  let promptMode: "framed" | "raw" | "core" = "framed";
   let systemPrompt: string | null = null;
   let runsPerCase = 1;
   let gate = false;
@@ -333,8 +342,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       }
       case "--prompt": {
         const mode = value();
-        if (mode !== "framed" && mode !== "raw") {
-          failUsage(`--prompt must be "framed" or "raw", got "${mode}"`);
+        if (mode !== "framed" && mode !== "raw" && mode !== "core") {
+          failUsage(
+            `--prompt must be "framed", "raw" or "core", got "${mode}"`,
+          );
         }
         promptMode = mode;
         break;
@@ -619,10 +630,17 @@ function validateConfig(value: unknown, sourcePath: string): BenchConfig {
   ) {
     failReport(sourcePath, "config is missing required fields");
   }
-  let promptMode: "framed" | "raw" = "framed";
+  let promptMode: "framed" | "raw" | "core" = "framed";
   if (value.promptMode !== undefined) {
-    if (value.promptMode !== "framed" && value.promptMode !== "raw") {
-      failReport(sourcePath, 'config.promptMode must be "framed" or "raw"');
+    if (
+      value.promptMode !== "framed" &&
+      value.promptMode !== "raw" &&
+      value.promptMode !== "core"
+    ) {
+      failReport(
+        sourcePath,
+        'config.promptMode must be "framed", "raw" or "core"',
+      );
     }
     promptMode = value.promptMode;
   }
@@ -925,6 +943,16 @@ function formatRuleTotals(totals: Readonly<Record<RuleId, number>>): string {
   return entries.length > 0 ? entries.join(", ") : "(none)";
 }
 
+async function loadCoreReference(): Promise<string> {
+  try {
+    return await readFile(CORE_REFERENCE_PATH, "utf8");
+  } catch (error) {
+    failRun(
+      `cannot read core prompt reference ${CORE_REFERENCE_PATH}: ${errorMessage(error)}`,
+    );
+  }
+}
+
 async function runReaudit(
   args: ParsedCliArgs,
   io: CliIO,
@@ -1042,6 +1070,8 @@ export async function runCli(
       return await runReaudit(args, io);
     }
 
+    const coreReference =
+      args.promptMode === "core" ? await loadCoreReference() : undefined;
     const providerKind: "mock" | "live" =
       args.mockExplicit || !args.live ? "mock" : "live";
     const generatedCases = generateCases();
@@ -1203,7 +1233,7 @@ export async function runCli(
     const systemPrompt =
       args.systemPrompt !== null
         ? args.systemPrompt
-        : args.promptMode === "raw"
+        : args.promptMode === "raw" || args.promptMode === "core"
           ? ""
           : undefined;
     const results: RunResult[] = await runMatrix({
@@ -1215,6 +1245,7 @@ export async function runCli(
       maxTokens: args.maxTokens,
       temperature: args.temperature,
       promptMode: args.promptMode,
+      ...(coreReference !== undefined ? { coreReference } : {}),
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       runsPerCase: args.runsPerCase,
     });
