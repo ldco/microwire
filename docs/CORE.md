@@ -3,6 +3,8 @@ built from SPEC.md v1.3.0; SPEC wins on conflict
 
 ## SHAPE
 packet: one line `@H=1|f=..|t=..|id=..|op=..|p=..|m=..|d=..|k=v|...`; `@tbl=name(c1,c2)//r1,val//r2,val` blocks after fields
+@tbl=name(col[:type],...)//rows; type=str|num|bool|enum(A|B|C) (default str)
+| in enum(...) is part of column type NOT field/segment separator (never E_PARSE); enum: nonempty |-sep [A-Za-z0-9_.-], no dups, cell in list else E_SCHEMA
 header: first 8 segments fixed order @H=1,f,t,id,op,p,m,d
 ASCII 0x20-0x7E only; except d=h>m: quoted human text non-ASCII only in goal/quote/must/no; header/op/d/tone/sig/lang always ASCII
 whitespace outside quotes -> E_PARSE; newline anywhere -> E_PARSE
@@ -91,8 +93,8 @@ ttl=0s/0m/0h -> E_STALE
 SYNC with deltas, unknown schema/base -> E_STALE
 
 ## CLOSED
-VALIDITY IS CLOSED: a packet is invalid ONLY if one of the CHECKS rules fires. No other grounds; do NOT invent checks (no unknown-field / duplicate / table-delta / strictness checks beyond CHECKS). If no CHECKS rule fires -> reply with reply_ok.
-FIELD SCOPE: field checks apply ONLY to top-level packet fields (the `key=value` segments of the @H line and @tbl args). Items inside values of `must=`, `no=`, `out=`, `goal=`, `rules=`, `quote=`, `spectext=` are opaque text - never fields; `key=value` inside `must=`/`no=` is not a header field and triggers nothing.
+VALIDITY IS CLOSED: packet invalid ONLY if a CHECKS rule fires; no other grounds; do NOT invent checks (unknown-field/dup/table-delta/strictness beyond CHECKS). If none fires -> reply_ok.
+FIELD SCOPE: field checks apply ONLY to top-level fields (key=value on @H line and @tbl args). Values of must/no/out/goal/rules/quote/spectext are opaque - never fields; key=value inside must/no triggers nothing.
 Deltas `@tbl` are valid per SHAPE; only CHECKS rules about delta rows/columns apply.
 
 ## WARNINGS
