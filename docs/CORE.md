@@ -90,6 +90,11 @@ ctx and ctx_id set and differ -> E_STALE
 ttl=0s/0m/0h -> E_STALE
 SYNC with deltas, unknown schema/base -> E_STALE
 
+## CLOSED
+VALIDITY IS CLOSED: a packet is invalid ONLY if one of the CHECKS rules fires. No other grounds; do NOT invent checks (no unknown-field / duplicate / table-delta / strictness checks beyond CHECKS). If no CHECKS rule fires -> reply with reply_ok.
+FIELD SCOPE: field checks apply ONLY to top-level packet fields (the `key=value` segments of the @H line and @tbl args). Items inside values of `must=`, `no=`, `out=`, `goal=`, `rules=`, `quote=`, `spectext=` are opaque text - never fields; `key=value` inside `must=`/`no=` is not a header field and triggers nothing.
+Deltas `@tbl` are valid per SHAPE; only CHECKS rules about delta rows/columns apply.
+
 ## WARNINGS
 W_UNKNOWN: unknown field name -> kept in extras (packet stays valid)
 W_INLINE: sum/out/must/no value >240 chars -> reference instead
