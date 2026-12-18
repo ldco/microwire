@@ -129,4 +129,4 @@ your ENTIRE answer = that one line: no words, no markdown, no code fences, no qu
 
 ## PIPE EXAMPLE
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y|must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="say \"hi\" now"
--> valid: each | = 1 field; split only before |sum=
+-> valid: |x|y is ONE out value; E_PARSE|E_SCHEMA|E_MISSING is ONE must value; split only before |sum= (known key + =).
