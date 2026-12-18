@@ -109,6 +109,45 @@ class TestV130Reply(unittest.TestCase):
                     "E_PARSE",
                 )
 
+class TestV130Rules(unittest.TestCase):
+    RULES = "newline -> E_PARSE; foo -> E_SCHEMA"
+
+    def test_rules_parses_without_unknown_and_keeps_canonical_order(self):
+        result = parse(
+            hdr()
+            + '|goal=g|out=mw_line:OK|ERR'
+            + '|reply_ok="' + REPLY_OK + '"'
+            + '|reply_err="' + REPLY_ERR + '"'
+            + '|rules="' + self.RULES + '"'
+        )
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(result.errors, [])
+        self.assertFalse(
+            any(issue.startswith("W_UNKNOWN:") for issue in result.warnings),
+            result.warnings,
+        )
+        assert result.packet is not None
+        self.assertEqual(result.packet.fields["rules"], self.RULES)
+        formatted = serialize(result.packet)
+        self.assertIn('|rules="' + self.RULES + '"', formatted)
+        self.assertGreater(
+            formatted.index("|rules="), formatted.index("|reply_err=")
+        )
+        self.assertIn("rules", KNOWN_KEYS)
+        self.assertIn("rules", CANONICAL_FIELD_ORDER)
+        order = list(CANONICAL_FIELD_ORDER)
+        self.assertEqual(
+            order.index("rules"), order.index("reply_err") + 1
+        )
+
+    def test_rules_unclosed_quote_is_e_parse(self):
+        assert_error(
+            self,
+            hdr() + '|goal=g|out=mw_line:OK|ERR|rules="newline -> E_PARSE',
+            "E_PARSE",
+        )
+
+
 class TestV131ToneLang(unittest.TestCase):
     def test_tone_and_lang_valid_in_all_directions(self):
         tone = "ang:0,irr:0,sat:60,frz:0,urg:80"

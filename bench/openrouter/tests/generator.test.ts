@@ -177,8 +177,46 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
     assert.ok(
       !item.packet.includes("reply=") &&
         !item.packet.includes("reply_ok=") &&
-        !item.packet.includes("reply_err="),
-      `${item.id} must not carry reply fields`,
+        !item.packet.includes("reply_err=") &&
+        !item.packet.includes("rules="),
+      `${item.id} must not carry reply/rules fields`,
+    );
+  }
+});
+
+const EXPECTED_RULES =
+  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; only_input_data=1 without in= -> E_MISSING"';
+
+test("generator: protocol packets carry the rules= execution rules block", () => {
+  const cases = generateCases();
+  assert.equal(cases.length, 15);
+  for (const item of cases) {
+    const rulesIndex = item.packet.indexOf(EXPECTED_RULES);
+    assert.ok(
+      rulesIndex >= 0,
+      `${item.id} missing rules= execution rules block`,
+    );
+    assert.ok(
+      item.packet.includes(`|${EXPECTED_RULES}`),
+      `${item.id} rules= must be a packet field`,
+    );
+    const replyErrIndex = item.packet.indexOf("reply_err=");
+    assert.ok(
+      replyErrIndex >= 0 && replyErrIndex < rulesIndex,
+      `${item.id} rules= must follow reply_err=`,
+    );
+    assert.equal(
+      (item.packet.match(/(?:^|\|)rules=/g) ?? []).length,
+      1,
+      `${item.id} duplicate rules=`,
+    );
+    assert.equal(buildRawPrompt(item), item.packet);
+  }
+
+  for (const item of [...generateCodeCases(), ...generateTextCases()]) {
+    assert.ok(
+      !item.packet.includes("rules="),
+      `${item.id} must not carry rules=`,
     );
   }
 });

@@ -51,7 +51,7 @@ stays accepted.
 `spec_ver` · `in` (`@file:`/`@art:`/`@mem:`; for data over 150–200 tokens a reference is
 recommended by the author; `in=` is required with top-level `only_input_data=1`, else
 `E_MISSING`) · `goal` (mandatory for `op=TASK`) · `out` · `must` · `no` · `max` · `sum` ·
-`ctx`/`ctx_id` · `ttl` · `stop` · `tone` · `lang` · `reply_ok`/`reply_err` · `read`/`quote`/`sig` (only in
+`ctx`/`ctx_id` · `ttl` · `stop` · `tone` · `lang` · `reply_ok`/`reply_err` · `rules` · `read`/`quote`/`sig` (only in
 `h>m`, otherwise `E_SCHEMA`).
 
 - `tone=` — response tone equalizer, allowed in `h>m`, `m>m`, `m>h`: numeric scale over the
@@ -62,6 +62,7 @@ recommended by the author; `in=` is required with top-level `only_input_data=1`,
 - `lang=` — language of the human answer, allowed in `h>m`, `m>m`, `m>h`: ISO 639-1, exactly
   two lowercase Latin letters (e.g. `ru`, `en`); otherwise `E_SCHEMA`.
 - `reply_ok=`/`reply_err=` — quoted ready answer MW packets (response contract in the packet), allowed in `h>m`, `m>m`, `m>h`: copy the line as-is for a valid/invalid input and substitute `<CODE>` and `<MSG>` in `reply_err=`; stored as-is, unclosed quote → `E_PARSE`.
+- `rules=` — quoted execution-rules block in code-like notation (`condition -> E_CODE`, separated by `;`), any direction: stored as-is, unclosed quote → `E_PARSE`.
 
 Strictness flags:
 
@@ -186,7 +187,7 @@ Microwire — плоский однострочный текстовый язы�
 (разделители внутри кавычек не режут пакет); `tone=` и `lang=` разрешены в `h>m`, `m>m`, `m>h`
 (`tone=` — числовая шкала-эквалайзер по осям `ang`, `irr`, `sat`, `frz`, `urg` 0..100, нотация
 как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
-строчные латинские буквы); `reply_ok=`/`reply_err=` — готовые ответные MW-пакеты в кавычках (валидный/невалидный вход, в `reply_err=` плейсхолдеры `<CODE>` и `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`;
+строчные латинские буквы); `reply_ok=`/`reply_err=` — готовые ответные MW-пакеты в кавычках (валидный/невалидный вход, в `reply_err=` плейсхолдеры `<CODE>` и `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`; `rules=` — свод правил исполнения в code-like нотации (`условие -> E_КОД` через `;`) в кавычках, любое направление, незакрытая кавычка → `E_PARSE`;
 `read=`/`quote=`/`sig=` — только в `h>m`.
 Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
 

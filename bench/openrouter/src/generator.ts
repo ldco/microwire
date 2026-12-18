@@ -48,6 +48,9 @@ function instruction(notes: readonly string[]): string {
   return [BASE_INSTRUCTION, ...notes].join(" ");
 }
 
+const RULES_FIELD =
+  'rules="newline in packet -> E_PARSE; unclosed quote -> E_PARSE; broken header -> E_PARSE; @tbl row cell count != declared columns -> E_SCHEMA; unknown delta row or column -> E_SCHEMA; op=TASK without goal -> E_MISSING; only_input_data=1 without in= -> E_MISSING"';
+
 function makeCase(input: {
   id: string;
   category: string;
@@ -81,7 +84,7 @@ function makeCase(input: {
     expected: input.expected,
     packet: input.packet.replace(
       "out=mw_line:OK|ERR",
-      `out=mw_line:OK|ERR|${replyOk}|${replyErr}`,
+      `out=mw_line:OK|ERR|${replyOk}|${replyErr}|${RULES_FIELD}`,
     ),
     instruction: instruction(baseNotes),
     rationale: input.rationale,
