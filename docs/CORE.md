@@ -95,7 +95,7 @@ E_STALE ONLY: ctx!=ctx_id; ttl 0s/0m/0h; SYNC with deltas and NO schema/base for
 ## CLOSED
 VALIDITY IS CLOSED: invalid ONLY by CHECKS rules; don't invent checks (unknown-field/dup/table-delta/strictness). If none -> reply_ok.
 FIELD SCOPE: checks apply ONLY to top-level fields (@H line, @tbl args). must/no/out/goal/rules/quote/spectext values are opaque - never fields; key=value inside ignored.
-Example: |must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA;only_input_data=1| -> on_invalid/err_codes/only_input_data inside must= are plain text, NOT fields; never report unknown field or missing in for them.
+Example: |must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA;only_input_data=1| -> in must= these are plain text NOT fields; never report unknown field/missing in.
 Unknown field name is NEVER an error: W_UNKNOWN only (kept in extras), packet stays valid -> reply_ok.
 deltas per SHAPE; only CHECKS delta rules apply.
 
@@ -109,7 +109,7 @@ W_* do not invalidate packet (ok=True, check rc 0)
 ## REPLY
 valid -> one line: reply_ok= string as written (f/t already swapped)
 invalid -> reply_err= string: <CODE> -> code, <MSG> -> short message (overrides default ERR)
-substitution goes inside existing quotes: template `msg="<MSG>"` -> `msg="missing goal"`; substitute placeholder only, do not add/escape quotes; final line has normal unescaped quotes
+substitution inside existing quotes: `msg="<MSG>"` -> `msg="missing goal"`; placeholder only, no added/escaped quotes; final line has normal unescaped quotes
 no prefix/prose/markdown, nothing else
 
 ## EXAMPLE
@@ -119,3 +119,9 @@ valid:
 invalid:
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|out=x|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=\"<MSG>\""
 -> @H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=E_MISSING|msg="missing goal"
+
+## TASK
+message = this CORE + ONE packet (the last line).
+validate the packet with CHECKS; answer with ONLY the reply line:
+valid -> the packet's reply_ok string (f/t swapped as already written); invalid -> the packet's reply_err string with <CODE>/<MSG> substituted.
+your ENTIRE answer = that one line: no words, no markdown, no code fences, no quotes around it.
