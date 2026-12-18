@@ -1,4 +1,4 @@
-"""Conformance tests for MW v1.3.1: tone=/lang= in h>m, m>m and m>h."""
+"""Conformance tests for MW v1.3.0: tone=/lang= in h>m, m>m and m>h."""
 
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ class TestV131ToneLang(unittest.TestCase):
         self.assertIn("lang", order)
         self.assertEqual(order.index("lang"), order.index("tone") + 1)
         self.assertIn("lang", KNOWN_KEYS)
-        self.assertEqual(SPEC_VERSION, "1.3.1")
+        self.assertEqual(SPEC_VERSION, "1.3.0")
 
     def test_packet_to_agent_prompt_contains_tone_and_lang_hints(self):
         packet = assert_ok(
@@ -154,7 +154,7 @@ class TestV131ToneLang(unittest.TestCase):
         self.assertNotIn("answer language:", prompt)
 
     def test_spec_ver_131_ok_and_121_still_ok(self):
-        assert_ok(self, hdr() + "|spec_ver=1.3.1|goal=g")
+        assert_ok(self, hdr() + "|spec_ver=1.3.0|goal=g")
         assert_ok(self, hdr() + "|spec_ver=1.2.1|goal=g")
         assert_error(self, hdr() + "|spec_ver=1.0.0|goal=g", E_SCHEMA)
 

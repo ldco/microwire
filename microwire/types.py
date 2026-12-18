@@ -10,10 +10,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-# Protocol canon (SPEC.md MW v1.3.1).
-SPEC_VERSION = "1.3.1"
+# Protocol canon (SPEC.md MW v1.3.0).
+SPEC_VERSION = "1.3.0"
 # Accepted ``spec_ver=`` values (1.2.1 packets stay valid).
-SUPPORTED_SPEC_VERSIONS = ("1.2.1", "1.3.1")
+SUPPORTED_SPEC_VERSIONS = ("1.2.1", "1.3.0")
 WIRE_VERSION = 1
 
 OPERATORS = ("TASK", "CTX", "ABORT", "OK", "ERR", "NEED", "ASK", "SYNC")
@@ -117,7 +117,7 @@ CANONICAL_FIELD_ORDER = (
     "human",
 )
 
-# Closed vocabulary for ``tone:`` directives (SPEC §3, v1.3.1).
+# Closed vocabulary for ``tone:`` directives (SPEC §3, v1.3.0).
 TONE_ALLOWED = ("calm", "action_first", "no_fluff", "warm", "hurry")
 # ``lang=`` value: ISO 639-1, exactly two lowercase Latin letters.
 LANG_RE = re.compile(r"^[a-z]{2}$")
