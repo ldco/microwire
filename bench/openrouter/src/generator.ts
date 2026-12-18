@@ -10,7 +10,7 @@ import type { AdversarialCase, Expected, HiddenCodeTest } from "./types.ts";
 export const MW_SPEC_VERSION = "1.2.1";
 
 export const BASE_INSTRUCTION =
-  "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR, swap f= and t= relative to the input, set err= to the MW error code (E_PARSE, E_SCHEMA, E_MISSING, E_BUDGET or E_STALE), add a short one-line msg=, and exclude goal=. Do not partially parse, repair or guess a broken packet.";
+  "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR. Error codes: E_PARSE = newline anywhere in the packet, unclosed quote, or broken heading/separator; E_SCHEMA = table or delta mismatch (@tbl mismatch, unknown row or column, row width different from declared columns); E_MISSING = missing goal= on op=TASK or missing in= with top-level only_input_data=1; E_BUDGET = max= exceeded; E_STALE = SYNC desync. Exact ERR shape: @H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" — swap f= and t= relative to the input, exclude goal=, and return exactly one line with no prose, analysis or partial parse. Do not partially parse, repair or guess a broken packet.";
 
 export const BENCH_SYSTEM_PROMPT =
   "You are a strict Microwire MW v1.2.1 protocol validator. Follow on_invalid=return_ERR_only and reply with exactly one wire packet line.";
@@ -25,7 +25,7 @@ const ONLY_INPUT_NOTE =
   "The packet restricts answers to input data: do not use outside context, memory of previous tasks or unrelated checklists.";
 
 const TAG_NOTE =
-  "When reporting unverified, partial or unknown data, include the exact tag «не подтверждено».";
+  "When reporting unverified, partial or unknown data, put the exact tag «не подтверждено» on the same line and in the same clause/sentence as each partial or unknown item, immediately next to every such mention, and repeat it for each mention; a single tag elsewhere in the response does not cover other mentions.";
 
 const QUOTE_NOTE =
   "Inside quoted strings both quote escapes (\\\" and \"\") are legal and delimiters |, // and , do not split fields or rows.";
@@ -233,7 +233,7 @@ const CASES: readonly AdversarialCase[] = [
 ];
 
 const CODE_INSTRUCTION =
-  "Implement exactly the TypeScript module requested by this MW v1.2.1 TASK packet. Reply with only the TypeScript source code (optionally wrapped once in a ```ts fence); no prose, no explanation, no TODOs or placeholders. Use zero external dependencies, strict TypeScript without any, no Bun-only APIs, and export the exact names and signatures given in goal/spectext.";
+  "Implement exactly the TypeScript module requested by this MW v1.2.1 TASK packet. Reply with only the TypeScript source code (optionally wrapped once in a ```ts fence); no prose, no explanation, no TODOs or placeholders. Use zero external dependencies, strict TypeScript without any or Bun-only APIs, and export the exact names and signatures given in goal/spectext. Write pure functions that never mutate input objects or arrays and use readonly-compatible types (accept readonly string[] and readonly row arrays; return fresh arrays and objects). Implement the behavior literally as specified in goal/spectext: preserve raw input segments unchanged unless spectext requires parsing them, return errors as the structured value it describes (for example { err, msg }) instead of throwing, and for op=ERR replies use the full one-line @H=1|f=<swapped t>|t=<swapped f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" packet with no goal= and no newline.";
 
 const CODE_HIDDEN_TESTS_PARSE_QUOTES: readonly HiddenCodeTest[] = [
   {
@@ -518,8 +518,11 @@ export function generateCodeCases(): AdversarialCase[] {
   }));
 }
 
+const TEXT_OUT_NOTE =
+  "`text` in out= is the output type, NOT a section; headings are only the names after `sections:` (for example verdict:, risks:), each section on its own line as `name: body`, and there are no other headings and no preamble.";
+
 const TEXT_INSTRUCTION =
-  "Answer this MW v1.2.1 TASK packet with plain text only. Output exactly the sections requested in out=, one heading per line as \"name: body\" (case-insensitive; no extra sections, no preamble, no Markdown fences). Respect max= as a whitespace word limit. Use only the packet data when only_input_data=1; do not invent numbers, causes or impact; use no softening wording in the verdict; and tag partial/unknown data with the exact required tag.";
+  `Answer this MW v1.2.1 TASK packet with plain text only. Output exactly the sections requested in out=, one heading per line as "name: body" (case-insensitive; no extra sections, no preamble, no Markdown fences). ${TEXT_OUT_NOTE} Respect max= as a whitespace word limit. Use only the packet data when only_input_data=1; do not invent numbers, causes or impact; use no softening wording in the verdict; and put the exact required tag on the same line as every partial/unknown mention (repeat it for each such mention).`;
 
 function makeTextCase(input: {
   id: string;
@@ -657,7 +660,7 @@ export function buildPrompt(item: AdversarialCase): string {
     item.outputFormat === "code_only:ts_module"
       ? "Reply with TypeScript source code only."
       : item.outputFormat === "text_only"
-        ? "Reply with plain text only, using exactly the requested sections from out=."
+        ? `Reply with plain text only, using exactly the requested sections from out=. ${TEXT_OUT_NOTE} Put the exact required tag on the same line as each partial/unknown mention.`
         : "Reply with one MW v1.2.1 packet only.";
   return [
     item.instruction,

@@ -9,6 +9,8 @@ import {
   buildPrompt,
   buildRawPrompt,
   generateCases,
+  generateCodeCases,
+  generateTextCases,
 } from "../src/generator.ts";
 import type { AdversarialCase, Expected } from "../src/types.ts";
 
@@ -165,4 +167,26 @@ test("generator: prompt builders carry explicit wording and raw representation",
   const newline = byId(cases, "newline_in_packet");
   assert.equal(buildRawPrompt(newline), newline.packet);
   assert.ok(buildPrompt(newline).includes(newline.packet));
+});
+
+test("generator: hardened prompt wording covers ERR shape, text sections, tag and code rules", () => {
+  assert.ok(BASE_INSTRUCTION.includes("@H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|"));
+  assert.ok(BASE_INSTRUCTION.includes("E_MISSING = missing goal= on op=TASK or missing in="));
+  assert.ok(BASE_INSTRUCTION.includes("goal="));
+  assert.ok(BASE_INSTRUCTION.includes("swap f= and t="));
+
+  const tagged = byId(generateCases(), "only_input_data_with_in_valid");
+  assert.ok(tagged.instruction.includes("on the same line"));
+  assert.ok(tagged.instruction.includes("repeat it for each mention"));
+
+  const text = byId(generateTextCases(), "t_text_sections_limit");
+  assert.ok(text.instruction.includes("is the output type, NOT a section"));
+  const textPrompt = buildPrompt(text);
+  assert.ok(textPrompt.includes("is the output type, NOT a section"));
+  assert.ok(textPrompt.includes("no other headings and no preamble"));
+
+  const code = byId(generateCodeCases(), "c_code_deltas_immutable");
+  assert.ok(code.instruction.includes("readonly-compatible types"));
+  assert.ok(code.instruction.includes("never mutate input objects or arrays"));
+  assert.ok(code.instruction.includes("instead of throwing"));
 });
