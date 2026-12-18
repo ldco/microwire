@@ -105,6 +105,8 @@ export interface RunResult {
   readonly caseId: string;
   readonly category: string;
   readonly expected: Expected;
+  /** 1-based repetition index for --runs-per-case (absent in legacy reports). */
+  readonly runIndex?: number;
   readonly responseText: string | null;
   readonly usage: TokenUsage | null;
   readonly latencyMs: number;

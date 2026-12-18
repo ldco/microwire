@@ -19,6 +19,8 @@ export interface BenchConfig {
   readonly freeRpm: number;
   readonly maxRetries: number;
   readonly exclude: readonly string[];
+  /** Repetitions per (model, case); optional for legacy reports (default 1). */
+  readonly runsPerCase?: number;
 }
 
 export type ModelListSource =
@@ -119,7 +121,7 @@ export function renderMarkdown(report: BenchReport): string {
   }
   lines.push(`- Base URL: ${report.config.baseUrl}`);
   lines.push(
-    `- Request policy: concurrency=${report.config.concurrency}, timeoutMs=${report.config.timeoutMs}, maxTokens=${report.config.maxTokens}, temperature=${report.config.temperature}`,
+    `- Request policy: concurrency=${report.config.concurrency}, timeoutMs=${report.config.timeoutMs}, maxTokens=${report.config.maxTokens}, temperature=${report.config.temperature}, runsPerCase=${report.config.runsPerCase ?? 1}`,
   );
   lines.push(
     `- Retry/pacing policy: max_retries=${report.config.maxRetries}, free_rpm=${report.config.freeRpm}`,

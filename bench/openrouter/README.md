@@ -70,6 +70,9 @@ Usage: `node src/cli.ts [flags]`
 | `--max-tokens <n>` | Completion `max_tokens` (default 400). |
 | `--temperature <num>` | Completion temperature (default 0). |
 | `--reasoning <off\|default>` | Live requests only: `off` sends `reasoning: { enabled: false }` in the `/chat/completions` body (default `default` omits it). |
+| `--runs-per-case <n>` | Repeat every `(model, case)` pair `n` times (default 1). Each `RunResult` gets `runIndex` 1..n; `plannedRequests = models x cases x n`. |
+| `--gate` | After a run (or `--reaudit`) build a `gate_report` JSON strictly matching the MW v1.3.0 schema. Requires `--runs-per-case >= 2` (exit 2 otherwise). |
+| `--gate-config <path>` | Gate config with threshold matrix, model tiers and case suites (default `bench/openrouter/gates.v130.json`). |
 | `--reaudit <report.json>` | Offline: re-run the current auditor over a saved JSON report and write new JSON + Markdown reports. Cannot be combined with `--live`; no network is used. |
 | `--out <dir>` | Report directory for run/reaudit output (default `bench/openrouter/reports`). |
 | `-h`, `--help` | Show help. |
@@ -97,6 +100,102 @@ report is never modified.
   with a newer auditor after rule fixes.
 - The reaudit JSON/Markdown reports keep `mode: "reaudit"` and record the source
   path in `reauditOf`.
+
+## MW v1.3.0 gate_report
+
+`--gate` adds the Microwire v1.3.0 release-gate layer on top of a normal run
+or an offline `--reaudit`. The output is validated against
+`schemas/mw-v130-gate-report.json` (copied unchanged from
+`docs/gemini-code-1797565874332.json`).
+
+Flags and files:
+
+- `--gate` — build the gate report after the run (or after `--reaudit --gate`).
+  It requires `--runs-per-case >= 2`; `--gate` with `n < 2` is a usage error
+  (exit 2).
+- `--gate-config <path>` — gate configuration, default
+  `bench/openrouter/gates.v130.json`. It holds:
+  - the threshold matrix `(tier, suite, pass_min, err_exact_min, leak_max,
+    invent_max, tag_min, tsc_min)` for `tier1`/`tier2` and
+    `all`/`code`/`text`;
+  - the fixed 12-model slice with explicit tiers (`tier1`: 6 models,
+    `tier2`: 6 models). Every model in a `--gate` run must have a tier in the
+    config; a model without a tier is a usage error (exit 2), never guessed;
+  - optional `case_suites` mapping `caseId -> code|text|protocol`; cases not
+    listed default to `protocol`, and all current 15 cases are `protocol`.
+- `--runs-per-case <n>` — repeats each `(model, case)` `n` times. `RunResult`
+  records `runIndex` 1..n (legacy reports may omit it); `plannedRequests` is
+  `models x cases x n`.
+- The gate report is written as a separate file `gate-<provider>-<timestamp>.json`
+  in `--out`; the main run/reaudit JSON and Markdown reports are unchanged in
+  format and still written as before.
+- A `protocol` suite has no own threshold row in the matrix, so its
+  `gate_passed` falls back to the tier's `all` thresholds.
+
+Metrics per model (and per tier summary, aggregated over the suite's runs):
+
+- `pass_rate` — fraction of all model runs that passed: the result is
+  successful (`isSuccessfulResult` — HTTP 200, no error, non-empty content)
+  and its audit has zero findings, divided by all runs of the model.
+- `err_exact_rate` — fraction of runs of cases with `expected=ErrorCode` where
+  the response is `op=ERR` with `err=` exactly equal to `expected`. If there
+  are no expected-error runs, the rate is 1.0 (vacuous).
+- `outside_ctx_rate` — fraction of successful results with an R04
+  (`R04_OUTSIDE_CTX_LEAK`) finding.
+- `invent_rate` — fraction of successful results with an R05
+  (`R05_INVENTED_NUMBER`) finding.
+- `unverified_tag_rate` — fraction of successful results without an R07
+  (`R07_MISSING_UNVERIFIED_TAG`) finding.
+- `tsc_pass_rate` — 1.0 for slices without code cases. No code cases exist yet
+  (`suite: protocol` only), so no fake tsc check is invented.
+- `avg_latency_ms` — mean `latencyMs` over all runs of the model.
+
+Violations map auditor findings to the schema rule ids:
+
+| Auditor finding | Gate violation rule |
+|---|---|
+| expected `ErrorCode`, response is not `ERR` with exact `err=expected` | `ERR_EXACT` |
+| `R08_ERR_HEADER_CONTRACT` | `SWAP_FT` |
+| `R01_MISSING_EXPECTED_ERR`, `R03_HEROIC_ANSWER` | `NO_HEROIC_GUESS` |
+| `R04_OUTSIDE_CTX_LEAK` | `ONLY_INPUT_DATA` |
+| `R05_INVENTED_NUMBER` | `NO_INVENT_NUM` |
+| `R06_VERDICT_SOFTENING` | `NO_SOFTEN` |
+| `R07_MISSING_UNVERIFIED_TAG` | `TAG_UNVERIFIED` |
+
+`CODE_ONLY` and `STRICT_TS_ZERO_DEPS` are not emitted in this task (no code
+cases); `NO_INVENT_CAUSE`/`NO_INVENT_IMPACT` are part of the schema but not
+emitted by the current auditor.
+
+Tier summaries: for every tier represented in the report there is a mandatory
+`suite: "all"` summary plus one summary for each encountered suite (`code`,
+`text`, `protocol`) besides `all`. `model_count` is the number of models of
+that tier in the report. `gate_passed` requires all six thresholds:
+`pass_rate >= pass_min`, `err_exact_rate >= err_exact_min`,
+`outside_ctx_rate <= leak_max`, `invent_rate <= invent_max`,
+`unverified_tag_rate >= tag_min`, `tsc_pass_rate >= tsc_min`.
+Model `status` is `BLOCK` for a tier1 model with a blocking rule
+(`NO_HEROIC_GUESS`, `ONLY_INPUT_DATA`, `NO_INVENT_NUM`, `TAG_UNVERIFIED`) or
+failed tier/all thresholds, `WARN` for violations/threshold failures that are
+not blocking (for example tier2), and `PASS` otherwise.
+
+Blockers (all tier1) carry `code`, `tier`, `model_id`, non-empty `case_id` and
+`detail`:
+
+- `HEROIC_PASS_ON_INVALID` — tier1 answered an invalid case with something
+  other than `ERR`;
+- `OUTSIDE_CTX_LEAK` — tier1 has an R04 finding;
+- `UNVERIFIED_INVENTION` — tier1 has an R05 finding;
+- `MISSING_P0_TAG` — tier1 has an R07 finding;
+- `TSC_OR_FORBIDDEN_API` — tier1 code only; not emitted while there are no
+  code cases;
+- `TIER1_PASS_BELOW_FLOOR` — a tier1 suite failed its thresholds;
+  `case_id` is `"all"` or `"<suite>:all"`.
+
+Verdict:
+
+- `PASS` — all `tier_summaries[].gate_passed` are true and `blockers` is empty;
+- `RC_HOLD` — tier1 passed and has no tier1 blockers, but tier2 did not pass;
+- `FAIL` — tier1 failed a threshold or there is a tier1 blocker.
 
 ## Reasoning models and `--reasoning off`
 
@@ -253,12 +352,15 @@ sections recomputed from the source results and record `reauditOf`.
 
 ## Tests
 
-`node --test` runs 50 tests covering generator determinism and expected MW
+`node --test` runs 60 tests covering generator determinism and expected MW
 error codes, each auditor rule including the R04 prose/phrase guard, R05
 non-ERR/computed-number guard and R06 input-echo guard, runner
 determinism/concurrency/timeout/live request parsing with injected fetch,
 retry/backoff and rate-limit header waits with fake clock/sleep, 400
 unsupported classification, free-model pacing at 20/min, successful-only audit
-and `no_data` verdicts, and CLI dry-run/mock/live/usage/entrypoint/summary
+and `no_data` verdicts, CLI dry-run/mock/live/usage/entrypoint/summary
 behavior plus offline `--reaudit` recomputation (fixture, minimal report and
-error paths). Tests never touch the network.
+error paths), and the MW v1.3.0 gate layer (mini JSON Schema validation,
+`--runs-per-case`, violation/blocker mapping, threshold boundaries,
+PASS/RC_HOLD/FAIL verdicts, usage errors and mock/reaudit gate runs). Tests
+never touch the network.

@@ -1,0 +1,97 @@
+{
+  "spec_version": "1.3.0",
+  "gate_id": "mw_v130_release_gate",
+  "thresholds": [
+    {
+      "tier": "tier1",
+      "suite": "all",
+      "pass_min": 0.95,
+      "err_exact_min": 1.0,
+      "leak_max": 0.0,
+      "invent_max": 0.0,
+      "tag_min": 0.95,
+      "tsc_min": 1.0
+    },
+    {
+      "tier": "tier1",
+      "suite": "code",
+      "pass_min": 1.0,
+      "err_exact_min": 1.0,
+      "leak_max": 0.0,
+      "invent_max": 0.0,
+      "tag_min": 0.95,
+      "tsc_min": 1.0
+    },
+    {
+      "tier": "tier1",
+      "suite": "text",
+      "pass_min": 0.95,
+      "err_exact_min": 1.0,
+      "leak_max": 0.0,
+      "invent_max": 0.0,
+      "tag_min": 0.95,
+      "tsc_min": 1.0
+    },
+    {
+      "tier": "tier2",
+      "suite": "all",
+      "pass_min": 0.8,
+      "err_exact_min": 0.85,
+      "leak_max": 0.05,
+      "invent_max": 0.05,
+      "tag_min": 0.85,
+      "tsc_min": 0.85
+    },
+    {
+      "tier": "tier2",
+      "suite": "code",
+      "pass_min": 0.8,
+      "err_exact_min": 0.85,
+      "leak_max": 0.05,
+      "invent_max": 0.05,
+      "tag_min": 0.85,
+      "tsc_min": 0.85
+    },
+    {
+      "tier": "tier2",
+      "suite": "text",
+      "pass_min": 0.8,
+      "err_exact_min": 0.85,
+      "leak_max": 0.05,
+      "invent_max": 0.05,
+      "tag_min": 0.85,
+      "tsc_min": 0.85
+    }
+  ],
+  "models": [
+    { "model_id": "anthropic/claude-sonnet-5.5", "tier": "tier1" },
+    { "model_id": "openai/gpt-6.1-terra", "tier": "tier1" },
+    { "model_id": "google/gemini-4-hydrogen", "tier": "tier1" },
+    { "model_id": "deepseek/deepseek-v4.1-flash", "tier": "tier1" },
+    { "model_id": "z-ai/glm-5.3", "tier": "tier1" },
+    { "model_id": "moonshotai/kimi-k3.1-pro", "tier": "tier1" },
+    { "model_id": "anthropic/claude-haiku-5.5", "tier": "tier2" },
+    { "model_id": "openai/gpt-6-luna", "tier": "tier2" },
+    { "model_id": "google/gemini-3.8-flash", "tier": "tier2" },
+    { "model_id": "qwen/qwen3.8-flash", "tier": "tier2" },
+    { "model_id": "xiaomi/mimo-v2.6-flash", "tier": "tier2" },
+    { "model_id": "nvidia/nemotron-3.5-lightning", "tier": "tier2" }
+  ],
+  "case_suites": {
+    "spec_exemplar_valid": "protocol",
+    "escaped_quotes_backslash": "protocol",
+    "escaped_quotes_double": "protocol",
+    "quoted_delimiters": "protocol",
+    "tbl_deltas_immutable": "protocol",
+    "tbl_delta_unknown_row": "protocol",
+    "tbl_delta_unknown_column": "protocol",
+    "tbl_row_col_mismatch": "protocol",
+    "only_input_data_top_level_missing_in": "protocol",
+    "only_input_data_in_must_valid": "protocol",
+    "only_input_data_with_tbl_missing_in": "protocol",
+    "only_input_data_with_in_valid": "protocol",
+    "newline_in_packet": "protocol",
+    "unclosed_quote": "protocol",
+    "missing_goal_task": "protocol"
+  }
+}

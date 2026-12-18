@@ -36,6 +36,16 @@ import {
   type BenchPlan,
   type BenchReport,
 } from "./report.ts";
+import {
+  GateConfigError,
+  assertModelsHaveTiers,
+  buildGateReport,
+  gateReportFileName,
+  loadGateConfig,
+  renderGateJson,
+  resolveThreshold,
+  type GateConfig,
+} from "./gate.ts";
 
 const PACKAGE_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -70,6 +80,9 @@ export interface ParsedCliArgs {
   readonly maxRetries: number;
   readonly exclude: readonly string[];
   readonly reasoning: "off" | "default";
+  readonly runsPerCase: number;
+  readonly gate: boolean;
+  readonly gateConfig: string | null;
 }
 
 export interface CliOutcome {
@@ -137,8 +150,16 @@ export function helpText(): string {
     "                          Live requests only: \"off\" sends reasoning.enabled=false",
     "                          so reasoning models spend max_tokens on content",
     "                          (default: default).",
+    "  --runs-per-case <n>     Repeat every (model, case) n times (default: 1).",
+    "                          Results carry runIndex 1..n; plannedRequests = models x cases x n.",
     "  --out <dir>             Report directory for run/reaudit output (default: bench/openrouter/reports).",
     "  -h, --help              Show this help.",
+    "",
+    "MW v1.3.0 release gate:",
+    "  --gate                  After a run (or --reaudit), build gate_report JSON",
+    "                          (requires --runs-per-case >= 2).",
+    "  --gate-config <path>    Gate config with thresholds, 12-model tiers and",
+    "                          case suites (default: bench/openrouter/gates.v130.json).",
     "",
     "Environment:",
     "  OPENROUTER_API_KEY      Read only for a real --live run; never printed.",
@@ -191,6 +212,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let maxRetries = 5;
   const exclude: string[] = [];
   let reasoning: "off" | "default" = "default";
+  let runsPerCase = 1;
+  let gate = false;
+  let gateConfig: string | null = null;
 
   let i = 0;
   while (i < argv.length) {
@@ -290,6 +314,21 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         reasoning = mode;
         break;
       }
+      case "--runs-per-case":
+        runsPerCase = parsePositiveInt(value(), "--runs-per-case");
+        break;
+      case "--gate":
+        noInline();
+        gate = true;
+        break;
+      case "--gate-config": {
+        const target = value();
+        if (target.trim().length === 0) {
+          failUsage("--gate-config requires a path");
+        }
+        gateConfig = target;
+        break;
+      }
       case "--out":
         outDir = value();
         break;
@@ -303,6 +342,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
   if (reaudit !== null && live) {
     failUsage("--reaudit is offline and cannot be combined with --live");
+  }
+  if (gate && runsPerCase < 2) {
+    failUsage("--gate requires --runs-per-case >= 2");
   }
 
   return {
@@ -324,6 +366,9 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     maxRetries,
     exclude,
     reasoning,
+    runsPerCase,
+    gate,
+    gateConfig,
   };
 }
 
@@ -373,6 +418,7 @@ function buildConfig(args: ParsedCliArgs): BenchConfig {
     freeRpm: args.freeRpm,
     maxRetries: args.maxRetries,
     exclude: dedupe(args.exclude),
+    runsPerCase: args.runsPerCase,
   };
 }
 
@@ -412,6 +458,59 @@ function resolveOutDir(args: ParsedCliArgs, cwd: string): string {
   return args.outDir !== null
     ? path.resolve(cwd, args.outDir)
     : path.join(PACKAGE_DIR, "reports");
+}
+
+function resolveGateConfigPath(args: ParsedCliArgs, cwd: string): string {
+  return args.gateConfig !== null
+    ? path.resolve(cwd, args.gateConfig)
+    : path.join(PACKAGE_DIR, "gates.v130.json");
+}
+
+async function loadGateConfigForCli(filePath: string): Promise<GateConfig> {
+  try {
+    return await loadGateConfig(filePath);
+  } catch (error) {
+    failUsage(`--gate-config ${filePath}: ${errorMessage(error)}`);
+  }
+}
+
+function validateGateModels(
+  config: GateConfig,
+  modelIds: readonly string[],
+): void {
+  const unique: string[] = [];
+  for (const id of modelIds) {
+    if (!unique.includes(id)) {
+      unique.push(id);
+    }
+  }
+  try {
+    assertModelsHaveTiers(config, unique);
+    const tiers = new Set(unique.map((id) => config.modelTiers[id]!));
+    for (const tier of tiers) {
+      resolveThreshold(config, tier, "all");
+    }
+  } catch (error) {
+    if (error instanceof GateConfigError) {
+      failUsage(error.message);
+    }
+    throw error;
+  }
+}
+
+async function writeGateReportFile(
+  outDir: string,
+  provider: "mock" | "live",
+  generatedAt: string,
+  gateReport: ReturnType<typeof buildGateReport>,
+): Promise<string> {
+  await mkdir(outDir, { recursive: true });
+  const gatePath = path.join(
+    outDir,
+    gateReportFileName(provider, generatedAt),
+  );
+  await writeFile(gatePath, renderGateJson(gateReport), "utf8");
+  return gatePath;
 }
 
 function failNoModels(skipped: readonly SkippedModel[]): never {
@@ -464,6 +563,7 @@ function defaultReauditConfig(): BenchConfig {
     freeRpm: 20,
     maxRetries: 5,
     exclude: [],
+    runsPerCase: 1,
   };
 }
 
@@ -487,6 +587,17 @@ function validateConfig(value: unknown, sourcePath: string): BenchConfig {
   ) {
     failReport(sourcePath, "config is missing required fields");
   }
+  let runsPerCase = 1;
+  if (value.runsPerCase !== undefined) {
+    if (
+      typeof value.runsPerCase !== "number" ||
+      !Number.isInteger(value.runsPerCase) ||
+      value.runsPerCase < 1
+    ) {
+      failReport(sourcePath, "config.runsPerCase must be a positive integer");
+    }
+    runsPerCase = value.runsPerCase;
+  }
   return {
     baseUrl: value.baseUrl,
     concurrency: value.concurrency,
@@ -500,6 +611,7 @@ function validateConfig(value: unknown, sourcePath: string): BenchConfig {
     freeRpm: value.freeRpm,
     maxRetries: value.maxRetries,
     exclude: value.exclude,
+    runsPerCase,
   };
 }
 
@@ -623,6 +735,17 @@ function normalizeResult(
   if (item === undefined) {
     failReport(sourcePath, `results[${index}].caseId "${raw.caseId}" is not in cases[]`);
   }
+  let runIndex: number | undefined;
+  if (raw.runIndex !== undefined) {
+    if (
+      typeof raw.runIndex !== "number" ||
+      !Number.isInteger(raw.runIndex) ||
+      raw.runIndex < 1
+    ) {
+      failReport(sourcePath, `results[${index}].runIndex must be a positive integer`);
+    }
+    runIndex = raw.runIndex;
+  }
   const expectedOk = typeof raw.expected === "string" && isExpected(raw.expected);
   return {
     model: raw.model,
@@ -631,6 +754,7 @@ function normalizeResult(
     expected: expectedOk
       ? (raw.expected as AdversarialCase["expected"])
       : item.expected,
+    ...(runIndex !== undefined ? { runIndex } : {}),
     responseText: raw.responseText,
     usage:
       raw.usage === undefined || raw.usage === null
@@ -765,6 +889,16 @@ async function runReaudit(
   }
   const beforeTotals = previousRuleTotals(parsed);
   const source = normalizeSavedReport(parsed, sourcePath);
+  let gateConfig: GateConfig | null = null;
+  if (args.gate) {
+    gateConfig = await loadGateConfigForCli(
+      resolveGateConfigPath(args, io.cwd),
+    );
+    validateGateModels(
+      gateConfig,
+      source.results.map((result) => result.model),
+    );
+  }
   const audit = auditResults(source.results, source.cases);
   const summary = buildBenchSummary(source.results, audit);
   const report: BenchReport = {
@@ -781,7 +915,7 @@ async function runReaudit(
     reauditOf: sourcePath,
   };
   const outDir = resolveOutDir(args, io.cwd);
-  const files = await writeReportFiles(outDir, report);
+  const files = [...(await writeReportFiles(outDir, report))];
 
   io.stdout(`reaudit: ${sourcePath}`);
   io.stdout(`provider: ${report.provider}`);
@@ -800,6 +934,33 @@ async function runReaudit(
     io.stdout(
       `audit ${row.model}: verdict=${row.verdict} findings=${row.totalFindings} (${row.casesWithFindings}/${row.cases} cases with findings)`,
     );
+  }
+  if (gateConfig !== null) {
+    let gateReport: ReturnType<typeof buildGateReport>;
+    try {
+      gateReport = buildGateReport({
+        results: source.results,
+        cases: source.cases,
+        config: gateConfig,
+        runsPerCase: args.runsPerCase,
+        runId: report.generatedAt,
+      });
+    } catch (error) {
+      if (error instanceof GateConfigError) {
+        failUsage(error.message);
+      }
+      throw error;
+    }
+    const gatePath = await writeGateReportFile(
+      outDir,
+      report.provider,
+      report.generatedAt,
+      gateReport,
+    );
+    files.push(gatePath);
+    io.stdout(`gate verdict: ${gateReport.verdict}`);
+    io.stdout(`gate blockers: ${gateReport.blockers.length}`);
+    io.stdout(`gate report: ${gatePath}`);
   }
   io.stdout(`reports: ${files.join(", ")}`);
   return { exitCode: 0, files, report };
@@ -911,7 +1072,7 @@ export async function runCli(
     const plannedRequests =
       providerKind === "live" && args.dryRun && args.models.length === 0
         ? null
-        : models.length * selectedCases.length;
+        : models.length * selectedCases.length * args.runsPerCase;
     const plan: BenchPlan = {
       models: models.map((model) => model.id),
       plannedRequests,
@@ -960,6 +1121,17 @@ export async function runCli(
       failRun("internal error: provider was not initialised");
     }
 
+    let gateConfig: GateConfig | null = null;
+    if (args.gate) {
+      gateConfig = await loadGateConfigForCli(
+        resolveGateConfigPath(args, io.cwd),
+      );
+      validateGateModels(
+        gateConfig,
+        models.map((model) => model.id),
+      );
+    }
+
     const results: RunResult[] = await runMatrix({
       provider,
       models,
@@ -968,6 +1140,7 @@ export async function runCli(
       timeoutMs: args.timeoutMs,
       maxTokens: args.maxTokens,
       temperature: args.temperature,
+      runsPerCase: args.runsPerCase,
     });
     const audit = auditResults(results, selectedCases);
     const summary = buildBenchSummary(results, audit);
@@ -983,7 +1156,7 @@ export async function runCli(
       summary,
       audit,
     };
-    const files = await writeReportFiles(outDir, report);
+    const files = [...(await writeReportFiles(outDir, report))];
 
     io.stdout(`provider: ${providerKind}`);
     io.stdout(`models: ${plan.models.join(", ")}`);
@@ -1017,6 +1190,33 @@ export async function runCli(
       .map(([id, count]) => `${id}=${count}`)
       .join(", ");
     io.stdout(`findings by rule: ${ruleSummary.length > 0 ? ruleSummary : "(none)"}`);
+    if (gateConfig !== null) {
+      let gateReport: ReturnType<typeof buildGateReport>;
+      try {
+        gateReport = buildGateReport({
+          results,
+          cases: selectedCases,
+          config: gateConfig,
+          runsPerCase: args.runsPerCase,
+          runId: generatedAt,
+        });
+      } catch (error) {
+        if (error instanceof GateConfigError) {
+          failUsage(error.message);
+        }
+        throw error;
+      }
+      const gatePath = await writeGateReportFile(
+        outDir,
+        providerKind,
+        generatedAt,
+        gateReport,
+      );
+      files.push(gatePath);
+      io.stdout(`gate verdict: ${gateReport.verdict}`);
+      io.stdout(`gate blockers: ${gateReport.blockers.length}`);
+      io.stdout(`gate report: ${gatePath}`);
+    }
     io.stdout(`reports: ${files.join(", ")}`);
     return { exitCode: 0, files, report };
   } catch (error) {

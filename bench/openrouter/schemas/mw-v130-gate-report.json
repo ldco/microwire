@@ -1,0 +1,154 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://microwire.local/schemas/mw-v130-gate-report.json",
+  "title": "Microwire v1.3.0 Release Gate Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "gate_id",
+    "run_id",
+    "runs_per_case",
+    "verdict",
+    "blockers",
+    "tier_summaries",
+    "models"
+  ],
+  "properties": {
+    "spec_version": { "type": "string", "const": "1.3.0" },
+    "gate_id": { "type": "string", "minLength": 1 },
+    "run_id": { "type": "string", "minLength": 1 },
+    "runs_per_case": { "type": "integer", "minimum": 2 },
+    "verdict": { "type": "string", "enum": ["PASS", "RC_HOLD", "FAIL"] },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "tier", "model_id", "case_id", "detail"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "HEROIC_PASS_ON_INVALID",
+              "OUTSIDE_CTX_LEAK",
+              "UNVERIFIED_INVENTION",
+              "MISSING_P0_TAG",
+              "TSC_OR_FORBIDDEN_API",
+              "TIER1_PASS_BELOW_FLOOR"
+            ]
+          },
+          "tier": { "type": "string", "enum": ["tier1", "tier2"] },
+          "model_id": { "type": "string", "minLength": 1 },
+          "case_id": { "type": "string", "minLength": 1 },
+          "detail": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "tier_summaries": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tier",
+          "suite",
+          "model_count",
+          "pass_rate",
+          "err_exact_rate",
+          "outside_ctx_rate",
+          "invent_rate",
+          "unverified_tag_rate",
+          "tsc_pass_rate",
+          "gate_passed"
+        ],
+        "properties": {
+          "tier": { "type": "string", "enum": ["tier1", "tier2"] },
+          "suite": { "type": "string", "enum": ["all", "code", "text", "protocol"] },
+          "model_count": { "type": "integer", "minimum": 1 },
+          "pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "err_exact_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "outside_ctx_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "invent_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "unverified_tag_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "tsc_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+          "gate_passed": { "type": "boolean" }
+        }
+      }
+    },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_id",
+          "tier",
+          "runs",
+          "metrics",
+          "violations",
+          "status"
+        ],
+        "properties": {
+          "model_id": { "type": "string", "minLength": 1 },
+          "tier": { "type": "string", "enum": ["tier1", "tier2"] },
+          "runs": { "type": "integer", "minimum": 2 },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pass_rate",
+              "err_exact_rate",
+              "outside_ctx_rate",
+              "invent_rate",
+              "unverified_tag_rate",
+              "tsc_pass_rate",
+              "avg_latency_ms"
+            ],
+            "properties": {
+              "pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+              "err_exact_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+              "outside_ctx_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+              "invent_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+              "unverified_tag_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+              "tsc_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+              "avg_latency_ms": { "type": "number", "minimum": 0 }
+            }
+          },
+          "violations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["case_id", "run_index", "rule", "expected", "observed"],
+              "properties": {
+                "case_id": { "type": "string" },
+                "run_index": { "type": "integer", "minimum": 1 },
+                "rule": {
+                  "type": "string",
+                  "enum": [
+                    "ERR_EXACT",
+                    "SWAP_FT",
+                    "NO_HEROIC_GUESS",
+                    "ONLY_INPUT_DATA",
+                    "NO_INVENT_NUM",
+                    "NO_INVENT_CAUSE",
+                    "NO_INVENT_IMPACT",
+                    "NO_SOFTEN",
+                    "TAG_UNVERIFIED",
+                    "CODE_ONLY",
+                    "STRICT_TS_ZERO_DEPS"
+                  ]
+                },
+                "expected": { "type": "string" },
+                "observed": { "type": "string" }
+              }
+            }
+          },
+          "status": { "type": "string", "enum": ["PASS", "WARN", "BLOCK"] }
+        }
+      }
+    }
+  }
+}

@@ -1012,16 +1012,23 @@ export interface MatrixOptions {
   readonly maxTokens?: number;
   readonly temperature?: number;
   readonly systemPrompt?: string;
+  /** Repetitions per (model, case); default 1. */
+  readonly runsPerCase?: number;
 }
 
 interface MatrixTask {
   readonly model: ModelInfo;
   readonly item: AdversarialCase;
+  readonly runIndex: number;
 }
 
 export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
   if (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1) {
     throw new Error("timeoutMs must be a positive integer");
+  }
+  const runsPerCase = options.runsPerCase ?? 1;
+  if (!Number.isInteger(runsPerCase) || runsPerCase < 1) {
+    throw new Error("runsPerCase must be a positive integer");
   }
   const maxTokens = options.maxTokens ?? 400;
   const temperature = options.temperature ?? 0;
@@ -1030,7 +1037,9 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
   const tasks: MatrixTask[] = [];
   for (const model of options.models) {
     for (const item of options.cases) {
-      tasks.push({ model, item });
+      for (let runIndex = 1; runIndex <= runsPerCase; runIndex += 1) {
+        tasks.push({ model, item, runIndex });
+      }
     }
   }
 
@@ -1086,6 +1095,7 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
         caseId: task.item.id,
         category: task.item.category,
         expected: task.item.expected,
+        runIndex: task.runIndex,
         responseText: response?.text ?? null,
         usage: response?.usage ?? null,
         latencyMs,
