@@ -1,0 +1,163 @@
+"""Conformance tests for MW v1.3.1: tone=/lang= in h>m, m>m and m>h."""
+
+from __future__ import annotations
+
+import unittest
+
+from microwire import (
+    E_SCHEMA,
+    KNOWN_KEYS,
+    SPEC_VERSION,
+    parse,
+    serialize,
+)
+from microwire.harness import packet_to_agent_prompt
+from microwire.types import CANONICAL_FIELD_ORDER, TONE_ALLOWED
+
+
+def hdr(op: str = "TASK", direction: str = "m>m", **overrides: str) -> str:
+    fields = {
+        "f": "orch",
+        "t": "sub:a",
+        "id": "t1",
+        "op": op,
+        "p": "2",
+        "m": "std",
+        "d": direction,
+    }
+    fields.update(overrides)
+    return "@H=1|" + "|".join("{0}={1}".format(k, v) for k, v in fields.items())
+
+
+def assert_ok(test: unittest.TestCase, text: str):
+    result = parse(text)
+    test.assertTrue(result.ok, result.errors)
+    assert result.packet is not None
+    return result.packet
+
+
+def assert_error(test: unittest.TestCase, text: str, code: str):
+    result = parse(text)
+    test.assertFalse(result.ok, (code, result.errors))
+    test.assertTrue(
+        any(issue.startswith(code + ":") for issue in result.errors),
+        (code, result.errors),
+    )
+    test.assertIsNotNone(result.err_packet)
+    test.assertEqual(result.err_packet.header.op, "ERR")
+    test.assertEqual(result.err_packet.fields.get("err"), code)
+    return result
+
+
+class TestV131ToneLang(unittest.TestCase):
+    def test_tone_and_lang_valid_in_all_directions(self):
+        for direction in ("h>m", "m>m", "m>h"):
+            with self.subTest(direction=direction):
+                packet = assert_ok(
+                    self,
+                    hdr(direction=direction)
+                    + "|goal=g|tone=calm,action_first|lang=ru",
+                )
+                self.assertEqual(packet.fields["tone"], "calm,action_first")
+                self.assertEqual(packet.fields["lang"], "ru")
+
+    def test_quoted_tone_from_transpiler_format_parses(self):
+        packet = assert_ok(
+            self,
+            hdr(direction="h>m") + '|goal=g|tone="no_fluff,action_first"',
+        )
+        self.assertEqual(packet.fields["tone"], "no_fluff,action_first")
+
+    def test_lang_invalid_values_are_e_schema(self):
+        for value in ("RU", "r", "ruRU", "r1", "рус", "ru ", "en-US"):
+            with self.subTest(value=value):
+                assert_error(
+                    self,
+                    hdr() + "|goal=g|lang=" + value.replace(" ", "%20"),
+                    E_SCHEMA,
+                )
+        # An empty value is also invalid.
+        assert_error(self, hdr() + "|goal=g|lang=", E_SCHEMA)
+
+    def test_tone_invalid_values_are_e_schema(self):
+        cases = [
+            "tone=",
+            "tone=calm,",
+            "tone=calm,,warm",
+            "tone=unknown",
+            "tone=calm,unknown",
+            "tone=CALM",
+            'tone="calm, action_first"',
+        ]
+        for suffix in cases:
+            with self.subTest(suffix=suffix):
+                assert_error(self, hdr() + "|goal=g|" + suffix, E_SCHEMA)
+
+    def test_all_tone_directives_allowed(self):
+        packet = assert_ok(
+            self,
+            hdr(direction="m>h")
+            + "|goal=g|tone="
+            + ",".join(TONE_ALLOWED),
+        )
+        self.assertEqual(packet.fields["tone"], ",".join(TONE_ALLOWED))
+
+    def test_quote_read_sig_still_h_only(self):
+        for key, value in (
+            ("quote", "q"),
+            ("read", "neutral"),
+            ("sig", "typo,warm"),
+        ):
+            for direction in ("m>m", "m>h"):
+                with self.subTest(key=key, direction=direction):
+                    assert_error(
+                        self,
+                        hdr(direction=direction) + "|goal=g|{0}={1}".format(key, value),
+                        E_SCHEMA,
+                    )
+        # h>m keeps accepting them.
+        packet = assert_ok(
+            self,
+            hdr(direction="h>m")
+            + '|goal=g|quote="q"|read=neutral|sig="typo,warm"',
+        )
+        self.assertEqual(packet.fields["read"], "neutral")
+
+    def test_canonical_order_places_tone_and_lang(self):
+        text = hdr() + "|lang=ru|tone=warm|goal=g"
+        packet = assert_ok(self, text)
+        formatted = serialize(packet)
+        self.assertIn("|tone=warm|lang=ru", formatted)
+        order = list(CANONICAL_FIELD_ORDER)
+        self.assertIn("lang", order)
+        self.assertEqual(order.index("lang"), order.index("tone") + 1)
+        self.assertIn("lang", KNOWN_KEYS)
+        self.assertEqual(SPEC_VERSION, "1.3.1")
+
+    def test_packet_to_agent_prompt_contains_tone_and_lang_hints(self):
+        packet = assert_ok(
+            self,
+            hdr(direction="m>h")
+            + "|goal=g|tone=no_fluff,action_first|lang=ru",
+        )
+        prompt = packet_to_agent_prompt(packet)
+        self.assertIn(
+            "tone: no_fluff,action_first — match this tone in the answer",
+            prompt,
+        )
+        self.assertIn("answer language: ru", prompt)
+
+    def test_packet_to_agent_prompt_without_fields_unchanged(self):
+        packet = assert_ok(self, hdr() + "|goal=g")
+        prompt = packet_to_agent_prompt(packet)
+        self.assertNotIn("tone:", prompt)
+        self.assertNotIn("answer language:", prompt)
+
+    def test_spec_ver_131_ok_and_121_still_ok(self):
+        assert_ok(self, hdr() + "|spec_ver=1.3.1|goal=g")
+        assert_ok(self, hdr() + "|spec_ver=1.2.1|goal=g")
+        assert_error(self, hdr() + "|spec_ver=1.0.0|goal=g", E_SCHEMA)
+
+
+if __name__ == "__main__":
+    unittest.main()

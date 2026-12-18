@@ -24,7 +24,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .parser import parse
 from .serializer import serialize
-from .types import OPERATORS, WireHeader, WirePacket
+from .types import OPERATORS, TONE_ALLOWED, WireHeader, WirePacket
 
 # Input normalization and field limits (TZ-transpiler §4-§5).
 TEXT_LIMIT = 2000
@@ -37,8 +37,7 @@ TONE_LIMIT = 60
 
 # Closed vocabulary for ``read:`` (SPEC §10.2).
 READ_VOCAB = ("neutral", "praise", "sarcasm", "angry", "hurry", "unclear")
-# Closed vocabulary for ``tone:`` directives (SPEC §10.2).
-TONE_ALLOWED = ("calm", "action_first", "no_fluff", "warm", "hurry")
+# ``tone:`` directives live in types.TONE_ALLOWED (single source of truth).
 
 SYSTEM_PROMPT = (
     "Ты транспилятор сообщений в Microwire. Верни ТОЛЬКО один JSON-объект, "

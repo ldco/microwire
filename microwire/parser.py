@@ -42,10 +42,13 @@ from .types import (
     HUMAN_ONLY_KEYS,
     HUMAN_STATE_KEYS,
     KNOWN_KEYS,
+    LANG_RE,
     MODES,
     OPERATORS,
     SPEC_VERSION,
     STRICTNESS_VALUES,
+    SUPPORTED_SPEC_VERSIONS,
+    TONE_ALLOWED,
     W_INLINE,
     W_REF,
     W_UNKNOWN,
@@ -944,12 +947,12 @@ def _parse_body_segment(
         if value == "":
             errors.append(format_issue(E_SCHEMA, "tag_if value must not be empty"))
     elif key == "spec_ver":
-        if value != SPEC_VERSION:
+        if value not in SUPPORTED_SPEC_VERSIONS:
             errors.append(
                 format_issue(
                     E_SCHEMA,
                     "unsupported spec_ver={0} (expected {1})".format(
-                        value, SPEC_VERSION
+                        value, "|".join(SUPPORTED_SPEC_VERSIONS)
                     ),
                 )
             )
@@ -959,6 +962,27 @@ def _parse_body_segment(
                 format_issue(
                     E_SCHEMA,
                     "stop must be on_ambiguity|on_missing, got {0!r}".format(value[:32]),
+                )
+            )
+    elif key == "lang":
+        if not LANG_RE.fullmatch(value):
+            errors.append(
+                format_issue(
+                    E_SCHEMA,
+                    "lang must be two lowercase Latin letters (ISO 639-1), got {0!r}".format(
+                        value[:32]
+                    ),
+                )
+            )
+    elif key == "tone":
+        tokens = value.split(",") if value else []
+        if not tokens or any(token not in TONE_ALLOWED for token in tokens):
+            errors.append(
+                format_issue(
+                    E_SCHEMA,
+                    "tone must be comma-separated directives from {0}, got {1!r}".format(
+                        "|".join(TONE_ALLOWED), value[:32]
+                    ),
                 )
             )
 

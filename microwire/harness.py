@@ -152,6 +152,12 @@ def packet_to_agent_prompt(packet: WirePacket) -> str:
         value = " ".join(str(packet.fields.get(key, "")).split())
         if value:
             lines.append("{0}: {1}".format(key, value))
+    tone = " ".join(str(packet.fields.get("tone", "")).split())
+    if tone:
+        lines.append("tone: {0} — match this tone in the answer".format(tone))
+    lang = " ".join(str(packet.fields.get("lang", "")).split())
+    if lang:
+        lines.append("answer language: {0}".format(lang))
     if humanized and humanized not in (goal, header_line):
         lines.append("humanized: " + humanized)
     lines.append("Act on the goal; if a tone hint is present, match it.")

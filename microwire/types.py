@@ -6,11 +6,14 @@ v1.7-old format is not supported by this engine.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-# Protocol canon (SPEC.md MW v1.2.1).
-SPEC_VERSION = "1.2.1"
+# Protocol canon (SPEC.md MW v1.3.1).
+SPEC_VERSION = "1.3.1"
+# Accepted ``spec_ver=`` values (1.2.1 packets stay valid).
+SUPPORTED_SPEC_VERSIONS = ("1.2.1", "1.3.1")
 WIRE_VERSION = 1
 
 OPERATORS = ("TASK", "CTX", "ABORT", "OK", "ERR", "NEED", "ASK", "SYNC")
@@ -69,6 +72,7 @@ COMPAT_KEYS = (
     "read",
     "sig",
     "tone",
+    "lang",
     "agent",
     "tier",
     "tables",
@@ -106,11 +110,17 @@ CANONICAL_FIELD_ORDER = (
     "read",
     "sig",
     "tone",
+    "lang",
     "agent",
     "tier",
     "tables",
     "human",
 )
+
+# Closed vocabulary for ``tone:`` directives (SPEC §3, v1.3.1).
+TONE_ALLOWED = ("calm", "action_first", "no_fluff", "warm", "hurry")
+# ``lang=`` value: ISO 639-1, exactly two lowercase Latin letters.
+LANG_RE = re.compile(r"^[a-z]{2}$")
 
 # Error codes (SPEC §5).
 E_PARSE = "E_PARSE"
@@ -138,7 +148,7 @@ W_MISSING = "W_MISSING"
 TERMINAL_OPS = ("OK", "ERR", "ABORT")
 
 # Human-only compatibility fields (the h>m transpiler line).
-HUMAN_ONLY_KEYS = ("quote", "read", "sig", "tone")
+HUMAN_ONLY_KEYS = ("quote", "read", "sig")
 HUMAN_STATE_KEYS = ("ang", "irr", "sat", "frz", "urg")
 
 # Column type names allowed in ``@tbl`` headers.

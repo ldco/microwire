@@ -1,4 +1,4 @@
-# Спецификация протокола MW v1.2.1 (единый стандарт)
+# Спецификация протокола MW v1.3.1 (единый стандарт)
 
 Плоский однострочный текстовый протокол для обмена сообщениями между человеком и машиной и между агентами: `h>m` (человек → машина, вход транспилятора), `m>m` (агент–агент), `m>h` (машина → человек, ответ человеку) — с жёстким контрактом, строгим возвратом ошибок (`ERR`) и прямой совместимостью с транспортом A2A (`a2a-protocol.org/latest/`).
 
@@ -29,7 +29,7 @@
 @H=1|f=<from>|t=<to>|id=<id>|op=<OP>|p=<1..3>|m=<mode>|d=<dir>
 ```
 
-* `@H=1` — версия протокола на проводе (`1` / спецификация `1.2.1`).
+* `@H=1` — версия протокола на проводе (`1` / спецификация `1.3.1`).
 * `f=` — отправитель (`arch`, `lad`).
 * `t=` — получатель (`coder`, `critic`, `sub:explain`).
 * `id=` — уникальный идентификатор пакета/задачи (`pm4_152_test`).
@@ -45,7 +45,7 @@
 
 Поля добавляются через `|` только когда нужны:
 
-* `spec_ver=` — явная версия спецификации (`1.2.1`).
+* `spec_ver=` — явная версия спецификации (`1.3.1`; пакеты `1.2.1` остаются совместимыми).
 * `in=` — входные ссылки (`@file:...`, `@art:...`, `@mem:...`). Для данных > 150–200 токенов ссылка рекомендуется (правило для автора/оркестратора, не валидатора). Валидатор требует `in=` только при top-level `only_input_data=1` (отсутствие → `E_MISSING`).
 * `goal=` — цель задачи (обязательное поле для `op=TASK`).
 * `out=` — требуемый формат, язык и структура выхода (например, `code_only:ts_module;no_md_prose_outside_code`).
@@ -56,7 +56,9 @@
 * `ctx=` / `ctx_id=` — идентификатор сессии/контекста A2A.
 * `ttl=` — время актуальности пакета (например, `600s`).
 * `stop=` — условие остановки (`on_ambiguity` | `on_missing`).
-* `read=` / `tone=` — только для `h>m`: реакция `read` и директивы тона (`HUMAN_ONLY_KEYS` в `types.py`).
+* `read=` / `quote=` / `sig=` — только для `h>m` (иначе `E_SCHEMA`): реакция `read`, отладочная цитата, сигнатуры (`HUMAN_ONLY_KEYS` в `types.py`).
+* `tone=` — директивы тона для ответа, разрешено в `h>m`, `m>m` и `m>h`: список через запятую без пробелов из закрытого словаря `calm`, `action_first`, `no_fluff`, `warm`, `hurry` (например, `no_fluff,action_first`); пустой или невалидный токен → `E_SCHEMA`.
+* `lang=` — язык человеческого ответа, разрешено в `h>m`, `m>m` и `m>h`: ISO 639-1, ровно две строчные латинские буквы (например, `ru`, `en`); иначе `E_SCHEMA`.
 
 ### Стандартные флаги строгости (v1.2.1)
 
@@ -124,3 +126,10 @@
 ```text
 @H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=implement_mw_v121_parser_deltas_and_err_wire_ts|out=code_only:ts_module;no_md_prose_outside_code|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject \\n, \\r, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"
 ```
+
+## 8. Изменения в 1.3.1
+
+* `spec_ver=1.3.1` (значение `1.2.1` по-прежнему принимается для обратной совместимости).
+* Добавлено поле `lang=` (ISO 639-1, две строчные латинские буквы) для `h>m`, `m>m`, `m>h`; невалидное значение → `E_SCHEMA`.
+* Поле `tone=` разрешено в `h>m`, `m>m`, `m>h` и валидируется по закрытому словарю `calm`, `action_first`, `no_fluff`, `warm`, `hurry`; пустой или невалидный токен → `E_SCHEMA`.
+* `quote=`, `read=`, `sig=` остаются только для `h>m` (`E_SCHEMA` в других направлениях).
