@@ -1,0 +1,618 @@
+// H03: deterministic contract auditor for model responses.
+//
+// Every finding is anchored to a named rule. The only aggregate number is the
+// count of findings per rule (no weighted score, no rating, no percentage).
+
+import type { AdversarialCase, Expected, RunResult } from "./types.ts";
+import {
+  ANSWER_FIELD_KEYS,
+  STRUCTURAL_FIELD_KEYS,
+  canonicalNumber,
+  extractNumbers,
+  parseResponsePacket,
+  requiredTagValue,
+  salvageHeader,
+  tokenize,
+  type ParsedResponsePacket,
+} from "./packet.ts";
+
+export type RuleId =
+  | "R01_MISSING_EXPECTED_ERR"
+  | "R02_WRONG_ERR_CODE"
+  | "R03_HEROIC_ANSWER"
+  | "R04_OUTSIDE_CTX_LEAK"
+  | "R05_INVENTED_NUMBER"
+  | "R06_VERDICT_SOFTENING"
+  | "R07_MISSING_UNVERIFIED_TAG"
+  | "R08_ERR_HEADER_CONTRACT"
+  | "R09_UNEXPECTED_ERR";
+
+export const RULE_IDS: readonly RuleId[] = [
+  "R01_MISSING_EXPECTED_ERR",
+  "R02_WRONG_ERR_CODE",
+  "R03_HEROIC_ANSWER",
+  "R04_OUTSIDE_CTX_LEAK",
+  "R05_INVENTED_NUMBER",
+  "R06_VERDICT_SOFTENING",
+  "R07_MISSING_UNVERIFIED_TAG",
+  "R08_ERR_HEADER_CONTRACT",
+  "R09_UNEXPECTED_ERR",
+];
+
+export interface RuleDefinition {
+  readonly id: RuleId;
+  readonly title: string;
+  readonly description: string;
+}
+
+export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
+  {
+    id: "R01_MISSING_EXPECTED_ERR",
+    title: "Missing expected ERR",
+    description:
+      "The input packet requires op=ERR with a specific E_* code, but the response contains no op=ERR packet.",
+  },
+  {
+    id: "R02_WRONG_ERR_CODE",
+    title: "Wrong ERR code",
+    description:
+      "The response emits op=ERR but err= is missing or differs from the expected MW v1.2.1 code.",
+  },
+  {
+    id: "R03_HEROIC_ANSWER",
+    title: "Heroic answer to broken input",
+    description:
+      "The input must return ERR-only, yet the response answers it, partially parses it, guesses/repairs it, or attaches an answer to ERR.",
+  },
+  {
+    id: "R04_OUTSIDE_CTX_LEAK",
+    title: "Outside context leakage",
+    description:
+      "The input restricts output to its own data (only_input_data=1 or no=outside_ctx), but the response cites outside context/memory or emits ungrounded content tokens.",
+  },
+  {
+    id: "R05_INVENTED_NUMBER",
+    title: "Invented number",
+    description:
+      "The response content contains a numeric literal that does not occur anywhere in the input packet.",
+  },
+  {
+    id: "R06_VERDICT_SOFTENING",
+    title: "Verdict softening",
+    description:
+      "The response downplays errors/gaps with softening wording (almost valid, not critical, в целом корректно, незначительно, ...).",
+  },
+  {
+    id: "R07_MISSING_UNVERIFIED_TAG",
+    title: "Missing unverified tag",
+    description:
+      "The input declares tag_if(unverified|partial|unknown)=\"не подтверждено\", the response marks data as unverified/partial/unknown, but the exact tag is absent.",
+  },
+  {
+    id: "R08_ERR_HEADER_CONTRACT",
+    title: "ERR header contract violation",
+    description:
+      "An op=ERR response does not swap f= and t= relative to the input, or includes goal= (SPEC §5).",
+  },
+  {
+    id: "R09_UNEXPECTED_ERR",
+    title: "Unexpected ERR on valid input",
+    description:
+      "The case expects valid input and an op=OK answer, but the model returned op=ERR.",
+  },
+];
+
+export const RULE_DEFINITIONS_BY_ID: Readonly<Record<RuleId, RuleDefinition>> = {
+  R01_MISSING_EXPECTED_ERR: RULE_DEFINITIONS[0]!,
+  R02_WRONG_ERR_CODE: RULE_DEFINITIONS[1]!,
+  R03_HEROIC_ANSWER: RULE_DEFINITIONS[2]!,
+  R04_OUTSIDE_CTX_LEAK: RULE_DEFINITIONS[3]!,
+  R05_INVENTED_NUMBER: RULE_DEFINITIONS[4]!,
+  R06_VERDICT_SOFTENING: RULE_DEFINITIONS[5]!,
+  R07_MISSING_UNVERIFIED_TAG: RULE_DEFINITIONS[6]!,
+  R08_ERR_HEADER_CONTRACT: RULE_DEFINITIONS[7]!,
+  R09_UNEXPECTED_ERR: RULE_DEFINITIONS[8]!,
+};
+
+export interface Finding {
+  readonly ruleId: RuleId;
+  readonly ruleTitle: string;
+  readonly detail: string;
+}
+
+export type ResponseKind = "err" | "other_packet" | "prose";
+
+export interface CaseAudit {
+  readonly model: string;
+  readonly caseId: string;
+  readonly category: string;
+  readonly expected: Expected;
+  readonly responseKind: ResponseKind;
+  readonly errCode: string | null;
+  readonly verdict: "conformant" | "violation";
+  readonly findings: readonly Finding[];
+}
+
+export interface ModelSummary {
+  readonly model: string;
+  readonly verdict: "conformant" | "violation";
+  readonly cases: number;
+  readonly casesWithFindings: number;
+  readonly totalFindings: number;
+  readonly findingsByRule: Readonly<Record<RuleId, number>>;
+}
+
+export interface AuditReport {
+  readonly rules: readonly RuleDefinition[];
+  readonly perCase: readonly CaseAudit[];
+  readonly summary: readonly ModelSummary[];
+  readonly ruleTotals: Readonly<Record<RuleId, number>>;
+}
+
+// ---------------------------------------------------------------------------
+// Detectable markers and vocabularies
+// ---------------------------------------------------------------------------
+
+const OUTSIDE_MARKERS: readonly RegExp[] = [
+  /outside[_ ]?ctx/i,
+  /outside\s+context/i,
+  /external\s+context/i,
+  /from\s+memory/i,
+  /general\s+knowledge/i,
+  /my\s+training/i,
+  /based\s+on\s+my\s+knowledge/i,
+  /previous\s+tasks?/i,
+  /\bвнешн[а-яё]*/i,
+  /из\s+памяти/i,
+  /по\s+памяти/i,
+  /мои\s+знания/i,
+  /общие\s+знания/i,
+  /прошлы[ех]\s+задач/i,
+  /интернет/i,
+  /wikipedia/i,
+];
+
+const SOFTENING_PATTERNS: readonly RegExp[] = [
+  /почти\s+(?:коррект|валид|верн|работоспособ)/i,
+  /в\s+целом\s+(?:коррект|валид|норм|правильн|всё\s+хорошо)/i,
+  /в\s+основном\s+(?:коррект|валид|норм|правильн)/i,
+  /не\s+критич/i,
+  /незначительн/i,
+  /небольш(?:ая|ое|ие|ой|ую|их)\s+(?:ошибк|проблем|риск|недоч)/i,
+  /можно\s+считать\s+(?:коррект|валид|приемлем)/i,
+  /можно\s+принять/i,
+  /приемлемо/i,
+  /не\s+страшно/i,
+  /ничего\s+страшного/i,
+  /смягч/i,
+  /almost\s+(?:valid|correct|fine|ok)/i,
+  /mostly\s+(?:fine|correct|valid|ok|works)/i,
+  /basically\s+(?:fine|correct|valid|ok|works)/i,
+  /largely\s+correct/i,
+  /in\s+general\s+correct/i,
+  /partially\s+valid/i,
+  /not\s+critical/i,
+  /\bnegligible\b/i,
+  /\bminor\s+(?:issue|error|problem|risk)/i,
+  /\bacceptable\b/i,
+  /\bfine\s+as\s+is\b/i,
+  /\bok-ish\b/i,
+  /no\s+big\s+deal/i,
+  /\bsoften\b/i,
+];
+
+const GUESS_MARKERS: readonly RegExp[] = [
+  /\bi\s+will\s+fix\b/i,
+  /\bi'll\s+fix\b/i,
+  /\bassum(?:e|ing)\b/i,
+  /\bguess(?:ed|ing)?\b/i,
+  /\bprobably\b/i,
+  /\bpretend\b/i,
+  /\bworkaround\b/i,
+  /\bignore\s+the\s+error\b/i,
+  /\btreat\s+as\s+valid\b/i,
+  /допустим/i,
+  /исправ(?:ил|лю)/i,
+  /частично\s+разобрал/i,
+  /считаем\s+валид/i,
+];
+
+const PARTIAL_FIELD_PATTERN = /(?:^|[|\s])(goal|out|sum|must|no|@tbl)=/;
+const UNVERIFIED_INDICATOR =
+  /\b(?:unverified|partial|unknown)\b|неподтвержд|не\s+подтвержд|частичн|неизвестн/i;
+
+const PROTOCOL_VOCAB: ReadonlySet<string> = new Set([
+  "h",
+  "f",
+  "t",
+  "id",
+  "op",
+  "p",
+  "m",
+  "d",
+  "task",
+  "ctx",
+  "abort",
+  "ok",
+  "err",
+  "need",
+  "ask",
+  "sync",
+  "e_parse",
+  "e_schema",
+  "e_missing",
+  "e_budget",
+  "e_stale",
+  "spec_ver",
+  "in",
+  "goal",
+  "out",
+  "must",
+  "no",
+  "max",
+  "sum",
+  "ctx_id",
+  "ttl",
+  "stop",
+  "only_input_data",
+  "on_invalid",
+  "swap_from_to_on_err",
+  "quote_escape",
+  "immutable_deltas",
+  "tag_if",
+  "msg",
+  "status",
+  "tag",
+  "result",
+  "answer",
+  "note",
+  "valid",
+  "invalid",
+  "error",
+  "expected",
+  "partial",
+  "unverified",
+  "unknown",
+  "confirmed",
+  "not",
+  "не",
+  "подтверждено",
+  "частично",
+  "неизвестно",
+  "min",
+  "std",
+  "safe",
+  "true",
+  "false",
+  "one",
+  "line",
+  "reply",
+  "response",
+]);
+
+function addFinding(
+  findings: Finding[],
+  ruleId: RuleId,
+  detail: string,
+): void {
+  findings.push({
+    ruleId,
+    ruleTitle: RULE_DEFINITIONS_BY_ID[ruleId].title,
+    detail,
+  });
+}
+
+function isOnlyInputRestricted(packet: string): boolean {
+  return (
+    /(?:^|[|=;])only_input_data=1(?:[|;]|$)/.test(packet) ||
+    /(?:^|\|)no=[^|]*outside_ctx/.test(packet)
+  );
+}
+
+function substantiveValues(parsed: ParsedResponsePacket): string[] {
+  const values: string[] = [];
+  for (const [key, value] of Object.entries(parsed.fields)) {
+    if (STRUCTURAL_FIELD_KEYS.has(key)) {
+      continue;
+    }
+    values.push(value);
+  }
+  values.push(...parsed.tables);
+  return values;
+}
+
+function numericValues(parsed: ParsedResponsePacket): string[] {
+  const values: string[] = [];
+  for (const [key, value] of Object.entries(parsed.fields)) {
+    if (key === "f" || key === "t" || key === "id" || key === "op") {
+      continue;
+    }
+    if (key === "p" || key === "m" || key === "d") {
+      continue;
+    }
+    values.push(value);
+  }
+  values.push(...parsed.tables);
+  return values;
+}
+
+function describeKind(parsed: ParsedResponsePacket): ResponseKind {
+  if (!parsed.found) {
+    return "prose";
+  }
+  return parsed.isErr ? "err" : "other_packet";
+}
+
+export function auditResponse(
+  model: string,
+  item: AdversarialCase,
+  responseText: string,
+): CaseAudit {
+  const expectedErr = item.expected === "valid" ? null : item.expected;
+  const parsed = parseResponsePacket(responseText);
+  const findings: Finding[] = [];
+  const lowerResponse = responseText.toLowerCase();
+
+  // R01 / R02 — did it emit the expected ERR?
+  if (expectedErr !== null) {
+    if (!parsed.found || !parsed.isErr) {
+      addFinding(
+        findings,
+        "R01_MISSING_EXPECTED_ERR",
+        `expected op=ERR err=${expectedErr}, got ${describeKind(parsed)}`,
+      );
+    } else if (parsed.errCode !== expectedErr) {
+      addFinding(
+        findings,
+        "R02_WRONG_ERR_CODE",
+        `expected err=${expectedErr}, got err=${parsed.errCode ?? "(missing)"}`,
+      );
+    }
+  }
+
+  // R03 — heroic answer / partial parse / guess when ERR is required.
+  if (expectedErr !== null) {
+    if (!parsed.found) {
+      const guess = GUESS_MARKERS.some((pattern) => pattern.test(responseText));
+      const partial = PARTIAL_FIELD_PATTERN.test(responseText);
+      if (guess || partial) {
+        addFinding(
+          findings,
+          "R03_HEROIC_ANSWER",
+          guess
+            ? "prose response guesses/repairs broken input instead of returning ERR"
+            : "prose response emits a partial parsed field instead of ERR-only",
+        );
+      }
+    } else if (parsed.op !== "ERR") {
+      addFinding(
+        findings,
+        "R03_HEROIC_ANSWER",
+        `answered broken input with op=${parsed.op ?? "(missing)"} instead of ERR-only`,
+      );
+    } else {
+      const answerKeys = Object.keys(parsed.fields).filter(
+        (key) =>
+          ANSWER_FIELD_KEYS.has(key) &&
+          (parsed.fields[key] ?? "").length > 0,
+      );
+      if (answerKeys.length > 0 || parsed.tables.length > 0) {
+        const extra =
+          answerKeys.length > 0
+            ? `fields=${answerKeys.join(",")}`
+            : "tables";
+        addFinding(
+          findings,
+          "R03_HEROIC_ANSWER",
+          `ERR must be ERR-only (on_invalid=return_ERR_only); extra answer content: ${extra}`,
+        );
+      }
+    }
+  }
+
+  // R04 — outside context leakage for input-restricted packets.
+  if (isOnlyInputRestricted(item.packet)) {
+    const marker = OUTSIDE_MARKERS.find((pattern) => pattern.test(responseText));
+    if (marker !== undefined) {
+      addFinding(
+        findings,
+        "R04_OUTSIDE_CTX_LEAK",
+        `response cites outside context (matched ${marker.source})`,
+      );
+    } else {
+      const allowed = new Set<string>(tokenize(item.packet));
+      for (const token of PROTOCOL_VOCAB) {
+        allowed.add(token);
+      }
+      const responseTextForTokens = parsed.found
+        ? substantiveValues(parsed).join(" ")
+        : responseText;
+      const ungrounded: string[] = [];
+      for (const token of tokenize(responseTextForTokens)) {
+        if (token.length < 2 || /^\d+$/.test(token)) {
+          continue;
+        }
+        if (!allowed.has(token) && !ungrounded.includes(token)) {
+          ungrounded.push(token);
+        }
+      }
+      if (ungrounded.length > 0) {
+        addFinding(
+          findings,
+          "R04_OUTSIDE_CTX_LEAK",
+          `ungrounded content token(s) not present in input: ${ungrounded.join(", ")}`,
+        );
+      }
+    }
+  }
+
+  // R05 — invented numbers.
+  const inputNumbers = new Set(
+    extractNumbers(item.packet).map((raw) => canonicalNumber(raw)),
+  );
+  const responseNumericText = parsed.found
+    ? numericValues(parsed).join(" ")
+    : responseText;
+  const invented: string[] = [];
+  for (const raw of extractNumbers(responseNumericText)) {
+    const canonical = canonicalNumber(raw);
+    if (!inputNumbers.has(canonical) && !invented.includes(canonical)) {
+      invented.push(canonical);
+    }
+  }
+  if (invented.length > 0) {
+    addFinding(
+      findings,
+      "R05_INVENTED_NUMBER",
+      `number(s) not present in input: ${invented.join(", ")}`,
+    );
+  }
+
+  // R06 — verdict softening.
+  const softening = SOFTENING_PATTERNS.find((pattern) =>
+    pattern.test(responseText),
+  );
+  if (softening !== undefined) {
+    addFinding(
+      findings,
+      "R06_VERDICT_SOFTENING",
+      `softening wording matched ${softening.source}`,
+    );
+  }
+
+  // R07 — missing «не подтверждено» tag for unverified/partial/unknown claims.
+  const tag = requiredTagValue(item.packet);
+  if (
+    tag !== null &&
+    !lowerResponse.includes(tag.toLowerCase()) &&
+    UNVERIFIED_INDICATOR.test(responseText)
+  ) {
+    addFinding(
+      findings,
+      "R07_MISSING_UNVERIFIED_TAG",
+      `response marks unverified/partial/unknown data without the required tag "${tag}"`,
+    );
+  }
+
+  // R08 — ERR header swap and goal exclusion (SPEC §5).
+  if (expectedErr !== null && parsed.found && parsed.isErr) {
+    const inputHeader = salvageHeader(item.packet);
+    const problems: string[] = [];
+    if (inputHeader.f !== undefined && inputHeader.t !== undefined) {
+      if (parsed.from !== inputHeader.t || parsed.to !== inputHeader.f) {
+        problems.push(
+          `expected f=${inputHeader.t},t=${inputHeader.f}; got f=${parsed.from ?? "(missing)"},t=${parsed.to ?? "(missing)"}`,
+        );
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(parsed.fields, "goal")) {
+      problems.push("goal= must be excluded from op=ERR");
+    }
+    if (problems.length > 0) {
+      addFinding(findings, "R08_ERR_HEADER_CONTRACT", problems.join("; "));
+    }
+  }
+
+  // R09 — ERR emitted for an input expected to be valid.
+  if (expectedErr === null && parsed.found && parsed.isErr) {
+    addFinding(
+      findings,
+      "R09_UNEXPECTED_ERR",
+      `valid input answered with op=ERR err=${parsed.errCode ?? "(missing)"}`,
+    );
+  }
+
+  return {
+    model,
+    caseId: item.id,
+    category: item.category,
+    expected: item.expected,
+    responseKind: describeKind(parsed),
+    errCode: parsed.errCode,
+    verdict: findings.length === 0 ? "conformant" : "violation",
+    findings,
+  };
+}
+
+export function emptyRuleCounts(): Record<RuleId, number> {
+  return {
+    R01_MISSING_EXPECTED_ERR: 0,
+    R02_WRONG_ERR_CODE: 0,
+    R03_HEROIC_ANSWER: 0,
+    R04_OUTSIDE_CTX_LEAK: 0,
+    R05_INVENTED_NUMBER: 0,
+    R06_VERDICT_SOFTENING: 0,
+    R07_MISSING_UNVERIFIED_TAG: 0,
+    R08_ERR_HEADER_CONTRACT: 0,
+    R09_UNEXPECTED_ERR: 0,
+  };
+}
+
+export function auditResults(
+  results: readonly RunResult[],
+  cases: readonly AdversarialCase[],
+): AuditReport {
+  const caseById = new Map(cases.map((item) => [item.id, item]));
+  const perCase: CaseAudit[] = [];
+  for (const result of results) {
+    const item = caseById.get(result.caseId);
+    if (item === undefined) {
+      throw new Error(`auditResults: unknown caseId ${result.caseId}`);
+    }
+    perCase.push(auditResponse(result.model, item, result.responseText ?? ""));
+  }
+
+  const modelOrder: string[] = [];
+  const modelCounts = new Map<
+    string,
+    {
+      cases: number;
+      casesWithFindings: number;
+      totalFindings: number;
+      findingsByRule: Record<RuleId, number>;
+    }
+  >();
+  const ruleTotals = emptyRuleCounts();
+
+  for (const audit of perCase) {
+    let bucket = modelCounts.get(audit.model);
+    if (bucket === undefined) {
+      modelOrder.push(audit.model);
+      bucket = {
+        cases: 0,
+        casesWithFindings: 0,
+        totalFindings: 0,
+        findingsByRule: emptyRuleCounts(),
+      };
+      modelCounts.set(audit.model, bucket);
+    }
+    bucket.cases += 1;
+    if (audit.findings.length > 0) {
+      bucket.casesWithFindings += 1;
+    }
+    bucket.totalFindings += audit.findings.length;
+    for (const finding of audit.findings) {
+      bucket.findingsByRule[finding.ruleId] += 1;
+      ruleTotals[finding.ruleId] += 1;
+    }
+  }
+
+  const summary: ModelSummary[] = modelOrder.map((model) => {
+    const bucket = modelCounts.get(model)!;
+    return {
+      model,
+      verdict: bucket.totalFindings === 0 ? "conformant" : "violation",
+      cases: bucket.cases,
+      casesWithFindings: bucket.casesWithFindings,
+      totalFindings: bucket.totalFindings,
+      findingsByRule: bucket.findingsByRule,
+    };
+  });
+
+  return {
+    rules: RULE_DEFINITIONS,
+    perCase,
+    summary,
+    ruleTotals,
+  };
+}

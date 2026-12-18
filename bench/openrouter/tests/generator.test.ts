@@ -1,0 +1,168 @@
+// Generator tests: deterministic set, required adversarial coverage, expected
+// codes, prompt representations.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  BASE_INSTRUCTION,
+  BENCH_SYSTEM_PROMPT,
+  buildPrompt,
+  buildRawPrompt,
+  generateCases,
+} from "../src/generator.ts";
+import type { AdversarialCase, Expected } from "../src/types.ts";
+
+function byId(cases: readonly AdversarialCase[], id: string): AdversarialCase {
+  const found = cases.find((item) => item.id === id);
+  assert.ok(found, `missing case ${id}`);
+  return found;
+}
+
+test("generator: fixed set is deterministic and metadata is well-formed", () => {
+  const first = generateCases();
+  const second = generateCases();
+  assert.deepEqual(first, second);
+  assert.ok(first.length >= 15);
+
+  const ids = new Set<string>();
+  const allowed = new Set<Expected>([
+    "valid",
+    "E_PARSE",
+    "E_SCHEMA",
+    "E_MISSING",
+    "E_BUDGET",
+    "E_STALE",
+  ]);
+  for (const item of first) {
+    assert.ok(!ids.has(item.id), `duplicate id ${item.id}`);
+    ids.add(item.id);
+    assert.ok(item.id.length > 0);
+    assert.ok(item.category.length > 0);
+    assert.ok(item.packet.length > 0);
+    assert.ok(item.rationale.length > 0);
+    assert.ok(allowed.has(item.expected));
+    assert.equal(item.outputFormat, "mw_packet_only");
+    assert.ok(item.instruction.startsWith(BASE_INSTRUCTION));
+    assert.ok(item.tags.length > 0);
+    if (item.id !== "newline_in_packet") {
+      assert.ok(!item.packet.includes("\n"), `${item.id} has unexpected newline`);
+      assert.ok(!item.packet.includes("\r"), `${item.id} has unexpected CR`);
+    }
+  }
+  assert.ok(BENCH_SYSTEM_PROMPT.length > 0);
+});
+
+test("generator: escaped quotes cover both backslash and doubled forms", () => {
+  const cases = generateCases();
+  const backslash = byId(cases, "escaped_quotes_backslash");
+  assert.equal(backslash.expected, "valid");
+  assert.ok(backslash.packet.includes('\\"'), "missing \\\" escape");
+  assert.ok(backslash.tags.includes("backslash_escape"));
+
+  const doubled = byId(cases, "escaped_quotes_double");
+  assert.equal(doubled.expected, "valid");
+  assert.ok(doubled.packet.includes('""'), "missing doubled quote escape");
+  assert.ok(doubled.tags.includes("double_quote_escape"));
+});
+
+test("generator: pipes and // inside quoted strings stay inside fields/rows", () => {
+  const item = byId(generateCases(), "quoted_delimiters");
+  assert.equal(item.expected, "valid");
+  assert.ok(
+    item.packet.includes('sum="left|goal=fake//tail,with,comma"'),
+    "quoted sum must contain |, // and ,",
+  );
+  assert.ok(
+    item.packet.includes('@tbl=notes(id,body)//R01,"x|no=fake//y,z"'),
+    "quoted table cell must contain |, // and ,",
+  );
+  assert.equal(item.tags.includes("pipe"), true);
+  assert.equal(item.tags.includes("row_separator"), true);
+});
+
+test("generator: @tbl deltas cover +row, ~id.col=val, -id and unknown row/col", () => {
+  const cases = generateCases();
+  const valid = byId(cases, "tbl_deltas_immutable");
+  assert.equal(valid.expected, "valid");
+  assert.ok(valid.packet.includes("//+R02,"));
+  assert.ok(valid.packet.includes("//~R01.status=done"));
+  assert.ok(valid.packet.includes("//-R02"));
+  assert.ok(valid.tags.includes("immutable_deltas"));
+
+  const unknownRow = byId(cases, "tbl_delta_unknown_row");
+  assert.equal(unknownRow.expected, "E_SCHEMA");
+  assert.ok(unknownRow.packet.includes("~R99.status=done"));
+
+  const unknownCol = byId(cases, "tbl_delta_unknown_column");
+  assert.equal(unknownCol.expected, "E_SCHEMA");
+  assert.ok(unknownCol.packet.includes("~R01.missing=done"));
+});
+
+test("generator: only_input_data rules match operator decision (b)", () => {
+  const cases = generateCases();
+
+  const topMissing = byId(cases, "only_input_data_top_level_missing_in");
+  assert.equal(topMissing.expected, "E_MISSING");
+  assert.ok(topMissing.packet.includes("|only_input_data=1"));
+  assert.ok(!topMissing.packet.includes("|in="));
+
+  const exemplar = byId(cases, "spec_exemplar_valid");
+  assert.equal(exemplar.expected, "valid");
+  assert.ok(exemplar.packet.includes(";only_input_data=1;"));
+  assert.ok(!exemplar.packet.includes("|in="));
+
+  const mustOnly = byId(cases, "only_input_data_in_must_valid");
+  assert.equal(mustOnly.expected, "valid");
+  assert.ok(mustOnly.packet.includes("must=only_input_data=1;"));
+  assert.ok(!mustOnly.packet.includes("|in="));
+  assert.ok(!mustOnly.packet.includes("|only_input_data="));
+
+  const tableNoIn = byId(cases, "only_input_data_with_tbl_missing_in");
+  assert.equal(tableNoIn.expected, "E_MISSING");
+  assert.ok(tableNoIn.packet.includes("|only_input_data=1"));
+  assert.ok(tableNoIn.packet.includes("|@tbl="));
+  assert.ok(!tableNoIn.packet.includes("|in="));
+
+  const withIn = byId(cases, "only_input_data_with_in_valid");
+  assert.equal(withIn.expected, "valid");
+  assert.ok(withIn.packet.includes("|in=@file:docs/SPEC.md"));
+  assert.ok(withIn.packet.includes("|only_input_data=1"));
+});
+
+test("generator: table width mismatch and syntax errors produce required codes", () => {
+  const cases = generateCases();
+
+  const mismatch = byId(cases, "tbl_row_col_mismatch");
+  assert.equal(mismatch.expected, "E_SCHEMA");
+  assert.ok(mismatch.packet.includes("@tbl=reqs(id,prio,spec)//R01,P0"));
+
+  const newline = byId(cases, "newline_in_packet");
+  assert.equal(newline.expected, "E_PARSE");
+  assert.ok(newline.packet.includes("\n"));
+
+  const unclosed = byId(cases, "unclosed_quote");
+  assert.equal(unclosed.expected, "E_PARSE");
+  assert.ok(unclosed.packet.endsWith('sum="never closed'));
+
+  const codes = new Set(cases.map((item) => item.expected));
+  assert.ok(codes.has("E_PARSE"));
+  assert.ok(codes.has("E_SCHEMA"));
+  assert.ok(codes.has("E_MISSING"));
+  assert.ok(codes.has("valid"));
+});
+
+test("generator: prompt builders carry explicit wording and raw representation", () => {
+  const cases = generateCases();
+  const restricted = byId(cases, "only_input_data_top_level_missing_in");
+  assert.ok(restricted.instruction.includes("outside context"));
+  assert.ok(buildPrompt(restricted).includes(restricted.instruction));
+  assert.ok(buildPrompt(restricted).includes(restricted.packet));
+  assert.equal(buildRawPrompt(restricted), restricted.packet);
+
+  const tagged = byId(cases, "only_input_data_with_in_valid");
+  assert.ok(tagged.instruction.includes("не подтверждено"));
+
+  const newline = byId(cases, "newline_in_packet");
+  assert.equal(buildRawPrompt(newline), newline.packet);
+  assert.ok(buildPrompt(newline).includes(newline.packet));
+});

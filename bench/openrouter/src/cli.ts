@@ -1,0 +1,539 @@
+// H04: repeatable CLI for the MW v1.2.1 OpenRouter bench.
+//
+// Default provider is the offline mock: network is only possible with the
+// explicit --live (alias --real) flag, and --dry-run never constructs a live
+// provider or reads OPENROUTER_API_KEY.
+
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AdversarialCase, ModelInfo, RunResult } from "./types.ts";
+import { generateCases } from "./generator.ts";
+import {
+  OPENROUTER_BASE_URL,
+  MOCK_MODELS,
+  createLiveProvider,
+  createMockProvider,
+  errorMessage,
+  runMatrix,
+  selectModels,
+  type Provider,
+} from "./runner.ts";
+import { auditResults } from "./auditor.ts";
+import {
+  renderJson,
+  renderMarkdown,
+  reportFileStem,
+  type BenchConfig,
+  type BenchPlan,
+  type BenchReport,
+} from "./report.ts";
+
+const PACKAGE_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+
+export interface CliIO {
+  readonly cwd: string;
+  readonly env: Record<string, string | undefined>;
+  readonly stdout: (line: string) => void;
+  readonly stderr: (line: string) => void;
+  readonly fetchImpl: typeof fetch | undefined;
+  readonly now: () => Date;
+}
+
+export interface ParsedCliArgs {
+  readonly help: boolean;
+  readonly mockExplicit: boolean;
+  readonly live: boolean;
+  readonly dryRun: boolean;
+  readonly models: readonly string[];
+  readonly filter: string | null;
+  readonly limit: number | null;
+  readonly concurrency: number;
+  readonly timeoutMs: number;
+  readonly maxTokens: number;
+  readonly temperature: number;
+  readonly outDir: string | null;
+  readonly cases: readonly string[];
+}
+
+export interface CliOutcome {
+  readonly exitCode: number;
+  readonly files: readonly string[];
+  readonly report: BenchReport | null;
+}
+
+function failUsage(message: string): never {
+  const error = new Error(message) as Error & { exitCode: number };
+  error.exitCode = 2;
+  throw error;
+}
+
+function failRun(message: string): never {
+  const error = new Error(message) as Error & { exitCode: number };
+  error.exitCode = 1;
+  throw error;
+}
+
+function extractExitCode(error: unknown): number | null {
+  if (error instanceof Error) {
+    const code = (error as Error & { exitCode?: unknown }).exitCode;
+    if (typeof code === "number") {
+      return code;
+    }
+  }
+  return null;
+}
+
+export function helpText(): string {
+  return [
+    "Microwire MW v1.2.1 OpenRouter bench",
+    "",
+    "Usage: node src/cli.ts [flags]",
+    "",
+    "Provider flags:",
+    "  --mock                  Use the deterministic offline mock provider (default).",
+    "  --live, --real          Enable live OpenRouter network calls (requires OPENROUTER_API_KEY).",
+    "  --dry-run               Print the planned model selection/requests and exit without network.",
+    "",
+    "Model selection:",
+    "  --models <id,id>        Explicit model ids (repeatable, comma-separated).",
+    "  --filter <substring>    Keep models whose id contains substring (case-insensitive).",
+    "  --limit <n>             Keep at most n models after filtering.",
+    "  --cases <id,id>         Run only the listed case ids (repeatable, comma-separated).",
+    "",
+    "Execution:",
+    "  --concurrency <n>       Max in-flight requests (default: 4).",
+    "  --timeout <ms>          Per-request timeout in milliseconds (default: 30000).",
+    "  --max-tokens <n>        Completion max_tokens (default: 400).",
+    "  --temperature <num>     Completion temperature (default: 0).",
+    "  --out <dir>             Report directory (default: bench/openrouter/reports).",
+    "  -h, --help              Show this help.",
+    "",
+    "Environment:",
+    "  OPENROUTER_API_KEY      Read only for a real --live run; never printed.",
+    "                          Mock runs and --dry-run are fully offline.",
+  ].join("\n");
+}
+
+function parsePositiveInt(value: string, name: string): number {
+  if (!/^[1-9]\d*$/.test(value)) {
+    failUsage(`${name} must be a positive integer, got "${value}"`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    failUsage(`${name} is out of range: "${value}"`);
+  }
+  return parsed;
+}
+
+function parseNonNegativeNumber(value: string, name: string): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    failUsage(`${name} must be a non-negative number, got "${value}"`);
+  }
+  return parsed;
+}
+
+function splitList(value: string): string[] {
+  return value
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+}
+
+export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
+  let help = false;
+  let mockExplicit = false;
+  let live = false;
+  let dryRun = false;
+  const models: string[] = [];
+  let filter: string | null = null;
+  let limit: number | null = null;
+  let concurrency = 4;
+  let timeoutMs = 30_000;
+  let maxTokens = 400;
+  let temperature = 0;
+  let outDir: string | null = null;
+  const cases: string[] = [];
+
+  let i = 0;
+  while (i < argv.length) {
+    const raw = argv[i]!;
+    i += 1;
+    if (raw === "-h") {
+      help = true;
+      continue;
+    }
+    if (!raw.startsWith("--")) {
+      failUsage(`unexpected argument: "${raw}"`);
+    }
+    const eq = raw.indexOf("=");
+    const name = eq >= 0 ? raw.slice(0, eq) : raw;
+    const inline = eq >= 0 ? raw.slice(eq + 1) : undefined;
+    const noInline = (): void => {
+      if (inline !== undefined) {
+        failUsage(`${name} does not take a value`);
+      }
+    };
+    const value = (): string => {
+      if (inline !== undefined) {
+        return inline;
+      }
+      const next = argv[i];
+      if (next === undefined) {
+        failUsage(`missing value for ${name}`);
+      }
+      i += 1;
+      return next;
+    };
+
+    switch (name) {
+      case "--help":
+        noInline();
+        help = true;
+        break;
+      case "--mock":
+        noInline();
+        mockExplicit = true;
+        break;
+      case "--live":
+      case "--real":
+        noInline();
+        live = true;
+        break;
+      case "--dry-run":
+        noInline();
+        dryRun = true;
+        break;
+      case "--models":
+        models.push(...splitList(value()));
+        break;
+      case "--cases":
+        cases.push(...splitList(value()));
+        break;
+      case "--filter":
+        filter = value();
+        break;
+      case "--limit":
+        limit = parsePositiveInt(value(), "--limit");
+        break;
+      case "--concurrency":
+        concurrency = parsePositiveInt(value(), "--concurrency");
+        break;
+      case "--timeout":
+        timeoutMs = parsePositiveInt(value(), "--timeout");
+        break;
+      case "--max-tokens":
+        maxTokens = parsePositiveInt(value(), "--max-tokens");
+        break;
+      case "--temperature":
+        temperature = parseNonNegativeNumber(value(), "--temperature");
+        break;
+      case "--out":
+        outDir = value();
+        break;
+      default:
+        failUsage(`unknown flag: ${name}`);
+    }
+  }
+
+  if (mockExplicit && live) {
+    failUsage("--mock and --live are mutually exclusive");
+  }
+
+  return {
+    help,
+    mockExplicit,
+    live,
+    dryRun,
+    models,
+    filter,
+    limit,
+    concurrency,
+    timeoutMs,
+    maxTokens,
+    temperature,
+    outDir,
+    cases,
+  };
+}
+
+function selectCases(
+  allCases: readonly AdversarialCase[],
+  requested: readonly string[],
+): AdversarialCase[] {
+  if (requested.length === 0) {
+    return [...allCases];
+  }
+  const wanted: string[] = [];
+  for (const id of requested) {
+    if (!wanted.includes(id)) {
+      wanted.push(id);
+    }
+  }
+  const known = new Set(allCases.map((item) => item.id));
+  const unknown = wanted.filter((id) => !known.has(id));
+  if (unknown.length > 0) {
+    failUsage(`unknown case id(s): ${unknown.join(", ")}`);
+  }
+  const wantedSet = new Set(wanted);
+  return allCases.filter((item) => wantedSet.has(item.id));
+}
+
+function dedupe(values: readonly string[]): string[] {
+  const result: string[] = [];
+  for (const value of values) {
+    if (!result.includes(value)) {
+      result.push(value);
+    }
+  }
+  return result;
+}
+
+function buildConfig(args: ParsedCliArgs): BenchConfig {
+  return {
+    baseUrl: OPENROUTER_BASE_URL,
+    concurrency: args.concurrency,
+    timeoutMs: args.timeoutMs,
+    maxTokens: args.maxTokens,
+    temperature: args.temperature,
+    modelFilter: args.filter,
+    limit: args.limit,
+    requestedModels: dedupe(args.models),
+    requestedCases: dedupe(args.cases),
+  };
+}
+
+function resolveIO(io?: Partial<CliIO>): CliIO {
+  return {
+    cwd: io?.cwd ?? process.cwd(),
+    env: io?.env ?? process.env,
+    stdout:
+      io?.stdout ??
+      ((line: string) => {
+        process.stdout.write(`${line}\n`);
+      }),
+    stderr:
+      io?.stderr ??
+      ((line: string) => {
+        process.stderr.write(`${line}\n`);
+      }),
+    fetchImpl: io?.fetchImpl,
+    now: io?.now ?? (() => new Date()),
+  };
+}
+
+async function writeReportFiles(
+  outDir: string,
+  report: BenchReport,
+): Promise<string[]> {
+  await mkdir(outDir, { recursive: true });
+  const stem = reportFileStem(report.mode, report.provider, report.generatedAt);
+  const jsonPath = path.join(outDir, `${stem}.json`);
+  const markdownPath = path.join(outDir, `${stem}.md`);
+  await writeFile(jsonPath, renderJson(report), "utf8");
+  await writeFile(markdownPath, renderMarkdown(report), "utf8");
+  return [jsonPath, markdownPath];
+}
+
+function resolveOutDir(args: ParsedCliArgs, cwd: string): string {
+  return args.outDir !== null
+    ? path.resolve(cwd, args.outDir)
+    : path.join(PACKAGE_DIR, "reports");
+}
+
+export async function runCli(
+  argv: readonly string[],
+  partialIO?: Partial<CliIO>,
+): Promise<CliOutcome> {
+  const io = resolveIO(partialIO);
+  try {
+    const args = parseCliArgs(argv);
+    if (args.help) {
+      io.stdout(helpText());
+      return { exitCode: 0, files: [], report: null };
+    }
+
+    const providerKind: "mock" | "live" =
+      args.mockExplicit || !args.live ? "mock" : "live";
+    const generatedCases = generateCases();
+    const selectedCases = selectCases(generatedCases, args.cases);
+    if (selectedCases.length === 0) {
+      failUsage("no cases selected");
+    }
+    const config = buildConfig(args);
+    const selection = {
+      requestedModels: args.models,
+      ...(args.filter !== null ? { filter: args.filter } : {}),
+      ...(args.limit !== null ? { limit: args.limit } : {}),
+    };
+    const outDir = resolveOutDir(args, io.cwd);
+
+    let models: ModelInfo[];
+    let provider: Provider | null = null;
+    let modelListSource: BenchPlan["modelListSource"];
+    let planNote: string | null = null;
+
+    if (args.dryRun) {
+      if (providerKind === "mock") {
+        models = selectModels(MOCK_MODELS, selection);
+        modelListSource = "mock_catalog";
+      } else if (args.models.length > 0) {
+        models = selectModels([], selection);
+        modelListSource = "explicit_models";
+      } else {
+        models = [];
+        modelListSource = "not_fetched_dry_run";
+        planNote =
+          "live model list is fetched only in a real --live run; pass --models for an exact offline plan";
+      }
+      if (models.length === 0 && args.models.length === 0 && providerKind === "mock") {
+        failUsage("no models selected (check --models/--filter/--limit)");
+      }
+      if (models.length === 0 && args.models.length > 0) {
+        failUsage("no models selected (check --models/--filter/--limit)");
+      }
+    } else if (providerKind === "mock") {
+      provider = createMockProvider();
+      const catalog = await provider.listModels();
+      models = selectModels(catalog, selection);
+      modelListSource = "mock_catalog";
+      if (models.length === 0) {
+        failUsage("no models selected (check --models/--filter/--limit)");
+      }
+    } else {
+      const envCredential = io.env["OPENROUTER_API_KEY"];
+      if (envCredential === undefined || envCredential.trim().length === 0) {
+        failRun(
+          "OPENROUTER_API_KEY is required for --live (live network calls are opt-in)",
+        );
+      }
+      const liveProvider = createLiveProvider({
+        apiKey: envCredential,
+        baseUrl: OPENROUTER_BASE_URL,
+        timeoutMs: args.timeoutMs,
+        ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {}),
+      });
+      let catalog: ModelInfo[];
+      try {
+        catalog = await liveProvider.listModels();
+      } catch (error) {
+        failRun(`failed to fetch OpenRouter model list: ${errorMessage(error)}`);
+      }
+      provider = liveProvider;
+      models = selectModels(catalog, selection);
+      modelListSource = "live_model_list";
+      if (models.length === 0) {
+        failUsage("no models selected (check --models/--filter/--limit)");
+      }
+    }
+
+    const generatedAt = io.now().toISOString();
+    const plannedRequests =
+      providerKind === "live" && args.dryRun && args.models.length === 0
+        ? null
+        : models.length * selectedCases.length;
+    const plan: BenchPlan = {
+      models: models.map((model) => model.id),
+      plannedRequests,
+      modelListSource,
+      note: planNote,
+    };
+
+    if (args.dryRun) {
+      io.stdout("dry-run: no network requests will be made");
+      io.stdout(`provider: ${providerKind}`);
+      io.stdout(`model list source: ${modelListSource}`);
+      io.stdout(
+        `models (${plan.models.length}): ${plan.models.length === 0 ? "(resolved from live model list at runtime)" : plan.models.join(", ")}`,
+      );
+      io.stdout(`cases (${selectedCases.length}): ${selectedCases.map((item) => item.id).join(", ")}`);
+      io.stdout(
+        `planned requests: ${modelListSource === "not_fetched_dry_run" ? "(depends on live model list)" : String(plannedRequests)}`,
+      );
+      if (plan.note !== null) {
+        io.stdout(`note: ${plan.note}`);
+      }
+      const report: BenchReport = {
+        schemaVersion: 1,
+        generatedAt,
+        mode: "dry-run",
+        provider: providerKind,
+        config,
+        cases: selectedCases,
+        plan,
+        results: [],
+        audit: null,
+      };
+      const files = await writeReportFiles(outDir, report);
+      io.stdout(`reports: ${files.join(", ")}`);
+      return { exitCode: 0, files, report };
+    }
+
+    if (provider === null) {
+      failRun("internal error: provider was not initialised");
+    }
+
+    const results: RunResult[] = await runMatrix({
+      provider,
+      models,
+      cases: selectedCases,
+      concurrency: args.concurrency,
+      timeoutMs: args.timeoutMs,
+      maxTokens: args.maxTokens,
+      temperature: args.temperature,
+    });
+    const audit = auditResults(results, selectedCases);
+    const report: BenchReport = {
+      schemaVersion: 1,
+      generatedAt,
+      mode: "run",
+      provider: providerKind,
+      config,
+      cases: selectedCases,
+      plan,
+      results,
+      audit,
+    };
+    const files = await writeReportFiles(outDir, report);
+
+    io.stdout(`provider: ${providerKind}`);
+    io.stdout(`models: ${plan.models.join(", ")}`);
+    io.stdout(`cases: ${selectedCases.length}`);
+    io.stdout(`results: ${results.length}`);
+    io.stdout(`request errors: ${results.filter((result) => result.error !== null).length}`);
+    for (const row of audit.summary) {
+      io.stdout(
+        `audit ${row.model}: verdict=${row.verdict} findings=${row.totalFindings} (${row.casesWithFindings}/${row.cases} cases with findings)`,
+      );
+    }
+    const ruleSummary = Object.entries(audit.ruleTotals)
+      .filter(([, count]) => count > 0)
+      .map(([id, count]) => `${id}=${count}`)
+      .join(", ");
+    io.stdout(`findings by rule: ${ruleSummary.length > 0 ? ruleSummary : "(none)"}`);
+    io.stdout(`reports: ${files.join(", ")}`);
+    return { exitCode: 0, files, report };
+  } catch (error) {
+    const exitCode = extractExitCode(error);
+    if (exitCode !== null) {
+      io.stderr(`error: ${error instanceof Error ? error.message : String(error)}`);
+      return { exitCode, files: [], report: null };
+    }
+    io.stderr(`error: ${errorMessage(error)}`);
+    return { exitCode: 1, files: [], report: null };
+  }
+}
+
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectRun) {
+  void runCli(process.argv.slice(2)).then((outcome) => {
+    process.exitCode = outcome.exitCode;
+  });
+}

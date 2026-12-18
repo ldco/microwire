@@ -1,0 +1,19 @@
+{
+  "name": "@microwire/openrouter-bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone MW v1.2.1 adversarial prompt generator, OpenRouter runner, contract auditor and report CLI. Zero dependencies; Node 26 runs the TypeScript natively.",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "test": "node --test",
+    "mock": "node src/cli.ts --mock",
+    "dry-run": "node src/cli.ts --mock --dry-run",
+    "bench": "node src/cli.ts --mock",
+    "live": "node src/cli.ts --live",
+    "typecheck": "tsc --noEmit"
+  }
+}
