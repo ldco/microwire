@@ -141,6 +141,8 @@ Human input (`h>m`):
 @H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=ang:0,irr:0,sat:60,frz:0,urg:20|lang=ru|out="ack 1line"
 ```
 
+`quote=` is a verbatim raw human quote; the typo in it is intentional and is not corrected by the transpiler.
+
 ### Repository
 
 - [`docs/SPEC.md`](docs/SPEC.md) — canon (MW v1.3.0). Also `docs/TZ-engine.md`,
@@ -189,6 +191,7 @@ Microwire — плоский однострочный текстовый язы�
 как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
 строчные латинские буквы); `reply_ok=`/`reply_err=` — готовые ответные MW-пакеты в кавычках (валидный/невалидный вход, в `reply_err=` плейсхолдеры `<CODE>` и `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`; `rules=` — свод правил исполнения в code-like нотации (`условие -> E_КОД` через `;`) в кавычках, любое направление, незакрытая кавычка → `E_PARSE`;
 `read=`/`quote=`/`sig=` — только в `h>m`.
+`quote=` — дословная сырая цитата человека; опечатка в ней намеренна и транспилятором не исправляется.
 Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
 
 Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не

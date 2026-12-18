@@ -1,1 +1,1 @@
-@H=1|f=orch|t=sub:auth|id=t14.1|op=TASK|p=1|m=min|d=m>m|in=@file:docs/SPEC.md#L1-10|goal="fix token exp validation"|out="diff + 1line root"|no="full rewrite"
+@H=1|f=orch|t=sub:auth|id=t14.1|op=TASK|p=1|m=min|d=m>m|in=@file:docs/SPEC.md#L1-10|goal="fix token exp validation"|out="diff + 1line root"|no=full_rewrite
