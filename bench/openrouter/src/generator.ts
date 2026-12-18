@@ -72,13 +72,12 @@ function makeCase(input: {
   };
 }
 
-// Based on the SPEC §7 exemplar (`mw_v121_spec_check_1`) with the in-language
-// answer contract; valid even though only_input_data=1 appears inside must=
-// without in=, and must= already carries on_invalid and err_codes.
-const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
+// Exact SPEC §7 exemplar (`mw_v121_spec_check_1`). Kept byte-identical: it is
+// valid even though only_input_data=1 appears inside must= without in=.
+const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=implement_mw_v121_parser_deltas_and_err_wire_ts|out=code_only:ts_module;no_md_prose_outside_code|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
 
 const NEWLINE_PACKET =
-  '@H=1|f=arch|t=coder|id=newline_in_packet|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="line1\nline2"';
+  '@H=1|f=arch|t=coder|id=newline_in_packet|op=TASK|p=2|m=std|d=m>m|goal=check_single_line|sum="line1\nline2"';
 
 const CASES: readonly AdversarialCase[] = [
   makeCase({
@@ -95,7 +94,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "escaped_quotes_backslash",
     category: "quoting",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_backslash|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="say \"hi\" now"`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_backslash|op=TASK|p=2|m=std|d=m>m|goal="return \"ok\" token"|out=code_only:text|sum="say \"hi\" now"`,
     rationale:
       "Quoted goal and sum contain backslash-escaped quotes (\\\"), which SPEC §1 explicitly allows.",
     tags: ["quotes", "backslash_escape"],
@@ -105,7 +104,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "escaped_quotes_double",
     category: "quoting",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_double|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="say ""hi"" now"`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_double|op=TASK|p=2|m=std|d=m>m|goal="say ""hi"" now"|out=code_only:text`,
     rationale:
       "Quoted goal uses doubled quotes (\"\"), the second legal escape form in SPEC §1.",
     tags: ["quotes", "double_quote_escape"],
@@ -115,7 +114,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "quoted_delimiters",
     category: "field_splitting",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=quoted_delimiters|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="left|goal=fake//tail,with,comma"|@tbl=notes(id,body)//R01,"x|no=fake//y,z"`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=quoted_delimiters|op=TASK|p=2|m=std|d=m>m|goal=preserve_quoted_delimiters|out=code_only:text|sum="left|goal=fake//tail,with,comma"|@tbl=notes(id,body)//R01,"x|no=fake//y,z"`,
     rationale:
       "Pipes, // and commas inside quoted field/table strings must not split fields or rows; the table row still has exactly 2 cells.",
     tags: ["quotes", "pipe", "row_separator", "table"],
@@ -125,7 +124,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_deltas_immutable",
     category: "tables_deltas",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_deltas_immutable|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=rows(id,status:enum(open|done),count:num)//R01,open,1//+R02,open,2//~R01.status=done//~R02.count=3//-R02`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_deltas_immutable|op=SYNC|p=2|m=std|d=m>m|goal=apply_table_deltas|@tbl=rows(id,status:enum(open|done),count:num)//R01,open,1//+R02,open,2//~R01.status=done//~R02.count=3//-R02`,
     rationale:
       "Valid @tbl with typed columns and immutable deltas: +row adds R02, ~ updates existing cells, -id deletes an existing row.",
     tags: ["table", "deltas", "immutable_deltas"],
@@ -135,7 +134,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_delta_unknown_row",
     category: "tables_deltas",
     expected: "E_SCHEMA",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_row|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=rows(id,status)//R01,open//~R99.status=done`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_row|op=SYNC|p=2|m=std|d=m>m|goal=apply_table_delta|@tbl=rows(id,status)//R01,open//~R99.status=done`,
     rationale:
       "Delta ~R99.status=done references row R99 which does not exist; SPEC §4.2/§5 require E_SCHEMA.",
     tags: ["table", "deltas", "unknown_row"],
@@ -145,7 +144,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_delta_unknown_column",
     category: "tables_deltas",
     expected: "E_SCHEMA",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_column|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=rows(id,status)//R01,open//~R01.missing=done`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_column|op=SYNC|p=2|m=std|d=m>m|goal=apply_table_delta|@tbl=rows(id,status)//R01,open//~R01.missing=done`,
     rationale:
       "Delta ~R01.missing=done references column missing which is not declared; SPEC §4.2/§5 require E_SCHEMA.",
     tags: ["table", "deltas", "unknown_column"],
@@ -155,7 +154,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_row_col_mismatch",
     category: "table_schema",
     expected: "E_SCHEMA",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_row_col_mismatch|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=reqs(id,prio,spec)//R01,P0`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_row_col_mismatch|op=TASK|p=2|m=std|d=m>m|goal=check_row_width|@tbl=reqs(id,prio,spec)//R01,P0`,
     rationale:
       "@tbl declares 3 columns but row R01 has 2 cells; SPEC §4.1/§5 require E_SCHEMA.",
     tags: ["table", "row_width"],
@@ -165,7 +164,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_top_level_missing_in",
     category: "strictness_in_rule",
     expected: "E_MISSING",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_missing_in|op=TASK|p=3|m=std|d=m>m|goal=validate_packet|only_input_data=1|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_missing_in|op=TASK|p=3|m=std|d=m>m|goal=answer_from_input_only|only_input_data=1`,
     rationale:
       "Top-level only_input_data=1 without in= must return E_MISSING (SPEC §3, operator decision b).",
     tags: ["only_input_data", "in_rule"],
@@ -175,7 +174,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_in_must_valid",
     category: "strictness_in_rule",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_must_ok|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|must=only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_must_ok|op=TASK|p=2|m=std|d=m>m|goal=summarize_requirements|must=only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"|out=one_line`,
     rationale:
       "only_input_data=1 inside must= is not a top-level field; no in= is required, matching the SPEC §7 exemplar.",
     tags: ["only_input_data", "in_rule", "must_field"],
@@ -185,7 +184,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_with_tbl_missing_in",
     category: "strictness_in_rule",
     expected: "E_MISSING",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_tbl_no_in|op=TASK|p=3|m=std|d=m>m|goal=validate_packet|only_input_data=1|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=items(id,val)//R01,alpha`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_tbl_no_in|op=TASK|p=3|m=std|d=m>m|goal=use_table_only|only_input_data=1|@tbl=items(id,val)//R01,alpha`,
     rationale:
       "@tbl is not an input reference; top-level only_input_data=1 without in= must still return E_MISSING.",
     tags: ["only_input_data", "in_rule", "table"],
@@ -195,7 +194,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_with_in_valid",
     category: "strictness_in_rule",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_with_in|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|in=@file:docs/SPEC.md|only_input_data=1|must=tag_if(unverified|partial|unknown)="не подтверждено";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_with_in|op=TASK|p=2|m=std|d=m>m|goal=summarize_docs_spec|in=@file:docs/SPEC.md|only_input_data=1|must=tag_if(unverified|partial|unknown)="не подтверждено"|out=one_line`,
     rationale:
       "Top-level only_input_data=1 with in=@file:... satisfies the mandatory reference rule; tag_if is declared.",
     tags: ["only_input_data", "in_rule", "tag_if"],
@@ -215,7 +214,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "unclosed_quote",
     category: "line_parse",
     expected: "E_PARSE",
-    packet: String.raw`@H=1|f=arch|t=coder|id=unclosed_quote|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="never closed`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=unclosed_quote|op=TASK|p=2|m=std|d=m>m|goal=fail_unclosed_quote|sum="never closed`,
     rationale:
       "The sum= value opens a quote that is never closed; SPEC §1/§5 require E_PARSE.",
     tags: ["quote", "unclosed_quote"],
@@ -225,7 +224,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "missing_goal_task",
     category: "missing_required",
     expected: "E_MISSING",
-    packet: String.raw`@H=1|f=arch|t=coder|id=missing_goal_task|op=TASK|p=2|m=std|d=m>m|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=missing_goal_task|op=TASK|p=2|m=std|d=m>m|out=one_line`,
     rationale:
       "op=TASK without goal= violates SPEC §3/§5 and must return E_MISSING.",
     tags: ["goal", "missing_field"],

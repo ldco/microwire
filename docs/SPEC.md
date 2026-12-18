@@ -108,15 +108,7 @@
 * `E_BUDGET` — превышен `max=`;
 * `E_STALE` — устаревший контекст (`SYNC` рассинхронизирован).
 
-## 6. Контракт ответа
-
-* **Адресат (`t=`) — исполнитель (модель).** Пакет читается как программа: его поля — директивы исполнителю. Ответ исполнителя — тоже MW-пакет: одна строка, тот же формат и те же правила синтаксиса, что и у входного пакета.
-* **Валидный пакет (`TASK` / `SYNC`).** Результат возвращается по `out=`; подтверждение без результата — `op=OK`; если нужен ввод или уточняющий вопрос — `op=NEED` / `op=ASK`.
-* **Невалидный пакет.** Если пакет нарушает грамматику, схему или обязательные поля (перенос строки, незакрытая кавычка, ширина строки `@tbl` ≠ числу колонок, неизвестная строка или колонка дельты, `TASK` без `goal=`, top-level `only_input_data=1` без `in=`), возвращается ровно один пакет `op=ERR`: `f=` и `t=` поменяны местами относительно входного пакета, `goal=` отсутствует, указаны `err=` (код ошибки) и `msg=` (короткая строка). Без прозы, без Markdown, без частичного разбора и догадок.
-* **Литеральные токены.** Имена разделов из `out=text:sections:<csv>` и коды ошибок из `err_codes=` пишутся ровно как заданы — латиницей, не переводятся и не переименовываются. Формат текстового ответа — раздел `name: текст` или `## name`.
-* **Контракт — в полях пакета.** Английские обёртки (`instruction`) не являются частью протокола; контракт ответа выражается полями самого пакета: `out=`, `must=`, `no=`, `err_codes=`.
-
-## 7. Совместимость с A2A
+## 6. Совместимость с A2A
 
 MW не реализует A2A-транспорт (JSON-RPC, Agent Card, streaming/push); совместимость — на уровне
 упаковки в `TextPart` и маппинга `op=` на состояния Task ([A2A](https://a2a-protocol.org/latest/)).
@@ -136,16 +128,15 @@ MW не реализует A2A-транспорт (JSON-RPC, Agent Card, streami
 | `ABORT` | `canceled` |
 | `ERR` | `failed` (с кодом `err=E_*`) |
 
-## 8. Эталонный пример (`mw_v121_spec_check_1`)
+## 7. Эталонный пример (`mw_v121_spec_check_1`)
 
 ```text
 @H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=implement_mw_v121_parser_deltas_and_err_wire_ts|out=code_only:ts_module;no_md_prose_outside_code|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="не подтверждено"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"
 ```
 
-## 9. Изменения в 1.3.0
+## 8. Изменения в 1.3.0
 
 * `spec_ver=1.3.0` (значение `1.2.1` по-прежнему принимается для обратной совместимости).
 * Добавлено поле `lang=` (ISO 639-1, две строчные латинские буквы) для `h>m`, `m>m`, `m>h`; невалидное значение → `E_SCHEMA`.
 * Поле `tone=` разрешено в `h>m`, `m>m`, `m>h` и валидируется по закрытому словарю `calm`, `action_first`, `no_fluff`, `warm`, `hurry`; пустой или невалидный токен → `E_SCHEMA`.
 * `quote=`, `read=`, `sig=` остаются только для `h>m` (`E_SCHEMA` в других направлениях).
-* Контракт ответа — часть языка MW: поля пакета (`out=`, `must=`, `no=`, `err_codes=`) задают формат и токены ответа; валидный ответ — `op=OK` или результат по `out=`, невалидный пакет — ровно один `op=ERR` (§6).
