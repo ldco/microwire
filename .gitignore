@@ -4,7 +4,7 @@ __pycache__/
 .pytest_cache/
 .nutausik/
 .nocowboy/
-.design/
+design/
 
 landing/
 bench/openrouter/reports/
