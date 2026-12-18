@@ -4,8 +4,8 @@
 > `@H=1|f=..|t=..|id=..|op=..|p=..|m=..|d=..`, поля `|`, `key=val`,
 > `@tbl=имя(кол:тип,...)//строки//`, дельты `+R05`/`~R01.col=val`/`-R04`,
 > ERR-коды `E_PARSE|E_SCHEMA|E_MISSING|E_BUDGET|E_STALE` (swap `f`/`t` при ERR).
-> Движок и тесты ниже — на прошлом формате v1.7-old (`docs/SPEC-v1.7-old.md`);
-> **открыто: порт парсера/сериализатора/check/транспилятора на v1.2.1** (NoCowboy).
+> Движок, тесты и CLI — на каноне MW v1.2.1; прошлый формат v1.7-old снят
+> (`docs/SPEC-v1.7-old.md` — архив).
 
 ## Статус
 
@@ -38,6 +38,12 @@
 - **`0.5b`: `out`-гард (17.12.2026)** — `out` ≈ `goal` или обрывок цели →
   `ack`; обрезка `out`/`must`/`no` по границе слова без разрыва слов; пункты
   `must`/`no`, равные `goal`, отбрасываются.
+- **Порт движка на MW v1.2.1 (18.12.2026)** — коммиты b3804da, 11f5be9,
+  8e9058a: parser/serializer/check/fmt/transpile на однострочном формате,
+  `@tbl` дельты `+`/`~`/`-` (immutable), ERR `f`/`t` swap, коды
+  `E_PARSE`/`E_SCHEMA`/`E_MISSING`/`E_BUDGET`/`E_STALE`; правило `in=` —
+  только top-level `only_input_data=1` (решение (b), `@tbl` не вход, флаг в
+  `must=` не требует `in=`); unittest 195 OK, check examples exit 0.
 
 ## Дальше
 
