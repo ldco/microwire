@@ -130,4 +130,8 @@ your ENTIRE answer = that one line: no words, no markdown, no code fences, no qu
 ## PIPE EXAMPLE
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y|must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING|tag_if(unverified|partial|unknown)="unverified"|sum="say \"hi\" now"
 -> valid: |x|y is ONE out value; E_PARSE|E_SCHEMA|E_MISSING is ONE must value; tag_if(unverified|partial|unknown) is one key; split only before |sum= (known key + =).
-segments (13): @H=1 · f=a · t=b · id=1 · op=TASK · p=2 · m=std · d=m>m · goal=g · out=x|y · must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING · tag_if(unverified|partial|unknown)="unverified" · sum="say \"hi\" now"
+segments (13): @H=1 ; f=a ; t=b ; id=1 ; op=TASK ; p=2 ; m=std ; d=m>m ; goal=g ; out=x|y ; must=brief;err_codes=E_PARSE|E_SCHEMA|E_MISSING ; tag_if(unverified|partial|unknown)="unverified" ; sum="say \"hi\" now"
+
+## TBL EXAMPLE
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|@tbl=rows(id,status:enum(open|done),count:num)//R01,open,1//+R02,open,2//~R01.status=done//~R02.count=3//-R02
+-> valid: enum(open|done) is ONE column type (| inside enum is not a cell split); +R02,open,2 adds row; ~R01.status=done updates cell; ~R02.count=3 updates; -R02 deletes row added in the same packet; all deltas applied in order, immutably (original table unchanged); delta row/col/type problems -> E_SCHEMA (never E_STALE, never E_PARSE).
