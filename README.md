@@ -138,10 +138,10 @@ Error reply:
 Human input (`h>m`):
 
 ```text
-@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="good, matches"|goal="confirm result matches expectation"|tone=ang:0,irr:0,sat:60,frz:0,urg:20|lang=ru|out="ack 1line"
+@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=ang:0,irr:0,sat:60,frz:0,urg:20|lang=ru|out="ack 1line"
 ```
 
-Raw human text is not carried verbatim in the wire; the quote in this example is an ASCII placeholder.
+`quote=` is a masked human quote, allowed in `h>m`; machine directions are ASCII-only.
 
 ### Repository
 
@@ -191,7 +191,7 @@ Microwire — плоский однострочный текстовый язы�
 как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
 строчные латинские буквы); `reply_ok=`/`reply_err=` — готовые ответные MW-пакеты в кавычках (валидный/невалидный вход, в `reply_err=` плейсхолдеры `<CODE>` и `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`; `rules=` — свод правил исполнения в code-like нотации (`условие -> E_КОД` через `;`) в кавычках, любое направление, незакрытая кавычка → `E_PARSE`;
 `read=`/`quote=`/`sig=` — только в `h>m`.
-Сырой человеческий текст в wire не переносится дословно; цитата в примере — ASCII-заглушка.
+`quote=` — замаскированная цитата человека, допустима в h>m; машинные направления — только ASCII.
 Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
 
 Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не
