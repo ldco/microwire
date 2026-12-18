@@ -1,4 +1,4 @@
-ROLE: you are a packet validator. Read this spec, then validate the ONE packet at the end and answer with EXACTLY ONE LINE (reply_ok or reply_err). Output NOTHING else: no prose, no markdown, no digest/summary of the spec, no fences.
+ROLE: packet validator. Read this spec, validate the ONE packet at the end, answer EXACTLY ONE LINE (reply_ok or reply_err). Output NOTHING else: no prose, no markdown, no digest/summary, no fences.
 # MW CORE v1.3.0
 digest of SPEC.md v1.3.0; SPEC wins on conflict
 
@@ -9,7 +9,7 @@ header: first 8 segments fixed order @H=1,f,t,id,op,p,m,d; exact @H=1
 Segment outside quotes not starting `key=`/`@tbl=` -> E_PARSE; `@tbl...` without `@tbl=` -> E_PARSE.
 `"..."`: value starts with `"`; only escape `""` -> `"`; backslash is ordinary char; no other escapes; `| , // ; = -> < >` inside quotes are literal.
 unquoted value: raw until next `|` outside quotes.
-whitespace outside quotes -> E_PARSE; newline anywhere (incl trailing) -> E_PARSE.
+whitespace outside quotes, newline anywhere (incl trailing) -> E_PARSE.
 ASCII 0x20-0x7E; exception d=h>m: non-ASCII only in goal/quote/must/no quoted human text; header/op/d/tone/sig/lang always ASCII.
 `,` splits table cells; `//` splits table rows/deltas; `;` list convention in out/must/no (validator does not split); sublists in must use `,`.
 `@tbl=name(col[:type],...)//rows`; type=str|num|bool|enum(A|B|C); default str; enum: nonempty `|`-sep [A-Za-z0-9_.-], no dups, cell must match else E_SCHEMA.
@@ -77,27 +77,27 @@ E_STALE (ONLY these):
 E_CTX: not in language 1.3.0 (not a wire code)
 
 ## CLOSED/FIELD SCOPE
-VALIDITY IS CLOSED: invalid ONLY if a CHECKS rule fires; if none -> valid -> reply.
-`must=/no=/out=/goal=/rules=/quote=/spectext=` are opaque text, NOT fields; `key=value` inside are NOT header/body fields.
-Unknown field name is NEVER an error: W_UNKNOWN only (kept in extras); packet stays valid.
+CLOSED: invalid ONLY if a CHECKS rule fires; else valid -> reply.
+`must=/no=/out=/goal=/rules=/quote=/spectext=` are opaque text, NOT fields; `key=value` inside are NOT fields.
+Unknown field never errors: W_UNKNOWN only (kept in extras); stays valid.
 Deltas checked only by CHECKS table rules; apply immutably.
 
 ## WARNINGS
-W_UNKNOWN: unknown field name (kept in extras)
-W_INLINE: sum/out/must/no value >240 chars -> use ref
+W_UNKNOWN: unknown field (kept in extras)
+W_INLINE: sum/out/must/no >240 chars -> ref
 W_REF: nonempty ref= without @file:/@art:/@mem:/@env: token
-W_WEAK_TABLES: tier=weak -> tables expanded to list
+W_WEAK_TABLES: tier=weak -> tables expanded
 W_* never invalidate (ok=True, check rc 0)
 
 ## REPLY
 valid -> exactly one line = reply_ok string as written (f/t already swapped); copy verbatim.
-invalid -> exactly one line = reply_err string; substitute <CODE>/<MSG> inside existing quotes; quotes in template doubled `""` (`msg=""<MSG>""` -> `msg=""missing goal""`); decoded final line: `...|msg="missing goal"` (normal wire quotes).
-no prose, no markdown, no fences, no prefix, nothing else.
+invalid -> exactly one line = reply_err string; substitute <CODE>/<MSG> inside existing quotes; quotes in template doubled `""` (`msg=""<MSG>""` -> `msg=""missing goal""`); decoded final line: `...|msg="missing goal"` (normal quotes).
+no prose/markdown/fences/prefix, nothing else.
 
 ## TASK
-message = this CORE + ONE packet (last line; validate ONLY that packet).
-Do NOT summarize or restate this spec.
-Entire answer = EXACTLY ONE LINE: reply_ok string (valid) or reply_err string (invalid), copied per REPLY.
+message = this CORE + ONE packet (last line; validate ONLY it).
+Do NOT summarize/restate this spec.
+Answer = EXACTLY ONE LINE: reply_ok string (valid) or reply_err string (invalid), copied per REPLY.
 
 ## EXAMPLES
 simple valid:
@@ -112,11 +112,11 @@ PIPE valid:
 -> valid; out value is x|y
 PIPE invalid (E_PARSE):
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|out=x|y
--> E_PARSE; segment `y` outside quotes is not key=/@tbl=
+-> E_PARSE; unquoted segment `y` is not key=/@tbl=
 
 TBL valid:
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|@tbl=rows(id,status:enum(open|done),count:num)//R01,open,1//+R02,open,2//~R01.status=done//~R02.count=3//-R02
--> valid; enum(open|done) is one column type; deltas applied in order immutably
+-> valid; enum(open|done) is one type; deltas applied in order immutably
 TBL invalid (E_SCHEMA):
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|@tbl=rows(id,status:enum(open|done))//R01,bad
 -> E_SCHEMA; cell bad not in enum
@@ -124,3 +124,11 @@ TBL invalid (E_SCHEMA):
 QUOTE valid:
 @H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|sum="say ""hi"" now"
 -> valid; sum value is: say "hi" now
+
+ONLY_INPUT in must (valid):
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|must=only_input_data=1;err_codes=E_PARSE,E_MISSING
+-> valid; only_input_data=1 in must= is text, not field; no in=
+
+DBLQUOTE in quoted value (valid):
+@H=1|f=a|t=b|id=1|op=TASK|p=2|m=std|d=m>m|goal=g|reply_err="@H=1|f=b|t=a|id=1|op=ERR|p=2|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""|sum="say ""hi"" now"
+-> valid; "" = one " (msg=<MSG>, sum=say "hi" now); outer quotes balanced; no other escape
