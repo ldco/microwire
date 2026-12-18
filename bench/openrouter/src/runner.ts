@@ -133,10 +133,6 @@ const MOCK_CODE_PARSE_QUOTES = String.raw`export function splitFields(
   while (i < line.length) {
     const ch = line[i] ?? "";
     if (inQuote) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
       if (ch === '"') {
         if (line[i + 1] === '"') {
           i += 2;
@@ -256,10 +252,6 @@ function splitTop(line: string, delimiter: string): string[] | null {
   while (i < line.length) {
     const ch = line[i] ?? "";
     if (inQuote) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
       if (ch === '"') {
         if (line[i + 1] === '"') {
           i += 2;

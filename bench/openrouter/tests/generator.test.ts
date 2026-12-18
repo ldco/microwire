@@ -72,10 +72,10 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
     const id = packetField(item.packet, "id");
     const priority = packetField(item.packet, "p");
     const replyOk = `reply_ok="@H=1|f=${to}|t=${from}|id=${id}|op=OK|p=${priority}|m=min|d=m>m"`;
-    const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${id}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""`;
+    const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${id}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""`;
     assert.ok(
-      item.packet.includes(`out=mw_line:OK|ERR|${replyOk}|${replyErr}`),
-      `${item.id} missing concrete reply_ok=/reply_err= after out=mw_line:OK|ERR`,
+      item.packet.includes(`out="mw_line:OK|ERR"|${replyOk}|${replyErr}`),
+      `${item.id} missing concrete reply_ok=/reply_err= after out="mw_line:OK|ERR"`,
     );
     assert.equal(
       (item.packet.match(/(?:^|\|)reply_ok=/g) ?? []).length,
@@ -96,7 +96,7 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
       `${item.id} missing on_invalid=return_ERR_only`,
     );
     assert.ok(
-      item.packet.includes("err_codes=E_PARSE|E_SCHEMA|E_MISSING"),
+      item.packet.includes("err_codes=E_PARSE,E_SCHEMA,E_MISSING"),
       `${item.id} missing err_codes`,
     );
     assert.equal(
@@ -128,7 +128,7 @@ test("generator: protocol packets carry concrete reply_ok/reply_err templates", 
 
   assert.ok(
     byId(cases, "spec_exemplar_valid").packet.includes(
-      '|reply_ok="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=OK|p=3|m=min|d=m>m"|reply_err="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=ERR|p=3|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""',
+      '|reply_ok="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=OK|p=3|m=min|d=m>m"|reply_err="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=ERR|p=3|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""',
     ),
     "spec_exemplar_valid concrete reply templates mismatch",
   );
@@ -280,7 +280,7 @@ test("generator: code packets carry the rules= contract with reply shapes", () =
   for (const fragment of [
     "splitFields returns array of raw segments",
     "single segments and empty trailing segment preserved verbatim",
-    "both backslash-escaped and doubled quotes inside quoted strings keep |, // , inside",
+    "only doubled quotes escape a quote inside quoted strings and backslash is an ordinary character",
     "unclosed quote -> { err: E_PARSE, msg: non-empty string }",
   ]) {
     assert.ok(parse.packet.includes(fragment), `parse rules missing: ${fragment}`);
@@ -313,16 +313,24 @@ test("generator: code packets carry the rules= contract with reply shapes", () =
   }
 });
 
-test("generator: escaped quotes cover both backslash and doubled forms", () => {
+test("generator: doubled quotes are the only escape; backslash stays literal", () => {
   const cases = generateCases();
   const backslash = byId(cases, "escaped_quotes_backslash");
   assert.equal(backslash.expected, "valid");
-  assert.ok(backslash.packet.includes('\\"'), "missing \\\" escape");
-  assert.ok(backslash.tags.includes("backslash_escape"));
+  assert.ok(
+    backslash.packet.includes('sum="say ""hi"" at C:\\tmp\\new"'),
+    "missing doubled quote escape and literal backslash",
+  );
+  assert.ok(!backslash.packet.includes('\\"'), "must not contain backslash-escaped quote");
+  assert.ok(backslash.tags.includes("backslash_literal"));
+  assert.ok(backslash.tags.includes("double_quote_escape"));
 
   const doubled = byId(cases, "escaped_quotes_double");
   assert.equal(doubled.expected, "valid");
-  assert.ok(doubled.packet.includes('""'), "missing doubled quote escape");
+  assert.ok(
+    doubled.packet.includes('sum="say ""hi"" now"'),
+    "missing doubled quote escape",
+  );
   assert.ok(doubled.tags.includes("double_quote_escape"));
 });
 

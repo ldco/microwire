@@ -15,6 +15,7 @@ import {
   parseResponsePacket,
   requiredTagValue,
   salvageHeader,
+  splitPacketSegments,
   splitTopLevel,
   type ParsedResponsePacket,
 } from "./packet.ts";
@@ -105,7 +106,7 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     id: "R07_MISSING_UNVERIFIED_TAG",
     title: "Missing unverified tag",
     description:
-      "The input declares tag_if(unverified|partial|unknown)=\"unverified\", the response marks data as unverified/partial/unknown, but the exact tag is absent.",
+      "The input declares tag_if(unverified,partial,unknown)=\"unverified\", the response marks data as unverified/partial/unknown, but the exact tag is absent.",
   },
   {
     id: "R08_ERR_HEADER_CONTRACT",
@@ -344,62 +345,12 @@ function numericValues(parsed: ParsedResponsePacket): string[] {
   return values;
 }
 
-/**
- * Split an input packet on top-level `|` using the key-aware MW rule: a pipe
- * only starts a new segment when the remainder begins with `@tbl=` or a
- * `key=`. Pipes inside quotes and unquoted list values (e.g.
- * `err_codes=E_PARSE|E_SCHEMA|E_MISSING`) stay inside their field.
- */
-function splitPacketSegments(packet: string): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let i = 0;
-  let inQuote = false;
-  while (i < packet.length) {
-    const ch = packet[i] ?? "";
-    if (inQuote) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
-      if (ch === '"') {
-        if (packet[i + 1] === '"') {
-          i += 2;
-          continue;
-        }
-        inQuote = false;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      inQuote = true;
-      i += 1;
-      continue;
-    }
-    if (ch === "|") {
-      const rest = packet.slice(i + 1);
-      if (/^(?:@tbl=|[A-Za-z_][A-Za-z0-9_.-]*=)/.test(rest)) {
-        parts.push(packet.slice(start, i));
-        start = i + 1;
-      }
-    }
-    i += 1;
-  }
-  parts.push(packet.slice(start));
-  return parts;
-}
-
 function findClosingParen(text: string, openIndex: number): number {
   let depth = 0;
   let inQuote = false;
   for (let i = openIndex; i < text.length; i += 1) {
     const ch = text[i] ?? "";
     if (inQuote) {
-      if (ch === "\\") {
-        i += 1;
-        continue;
-      }
       if (ch === '"') {
         if (text[i + 1] === '"') {
           i += 1;
@@ -443,7 +394,7 @@ function addKnownCount(known: Set<string>, value: number): void {
 /**
  * Add numbers that are computable from the input packet itself: @tbl column
  * and row counts, row cell counts, and list lengths (`;` / `|` lists and
- * parenthesised option lists such as tag_if(...) or enum(...)).
+ * parenthesised option lists such as tag_if(unverified,partial,unknown) or enum(open|done)).
  */
 function addComputedInputNumbers(packet: string, known: Set<string>): void {
   const segments = splitPacketSegments(packet);
@@ -484,10 +435,14 @@ function addComputedInputNumbers(packet: string, known: Set<string>): void {
       addKnownCount(known, countListItems(value, "|"));
     }
   }
-  const optionListPattern = /\(([^()]*\|[^()]*)\)/g;
-  let match: RegExpExecArray | null;
-  while ((match = optionListPattern.exec(packet)) !== null) {
-    addKnownCount(known, countListItems(match[1] ?? "", "|"));
+  for (const [pattern, delimiter] of [
+    [/\(([^()]*\|[^()]*)\)/g, "|"],
+    [/\(([^()]*,[^()]*)\)/g, ","],
+  ] as const) {
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(packet)) !== null) {
+      addKnownCount(known, countListItems(match[1] ?? "", delimiter));
+    }
   }
 }
 

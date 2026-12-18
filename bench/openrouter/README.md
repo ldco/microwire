@@ -1,7 +1,7 @@
 # Microwire OpenRouter bench
 
 Standalone, zero-dependency Node 26/TypeScript harness for adversarial testing
-of LLM compliance with the MW v1.2.1 wire protocol. It generates adversarial
+of LLM compliance with the MW v1.3.0 wire protocol. It generates adversarial
 packets, runs them against OpenRouter (or a deterministic offline mock),
 audits responses against protocol contract rules, and writes JSON + Markdown
 reports.
@@ -107,7 +107,7 @@ Three deterministic code cases exercise `out=code_only:ts_module` TASK packets:
 
 | Case | Required export | Contract |
 |---|---|---|
-| `c_code_parse_quotes` | `splitFields(line)` | Split on top-level `|` only; backslash-escaped and doubled quotes are legal; `|`, `//` and `,` inside quotes never split; unclosed quote returns `{ err: "E_PARSE", msg }`. |
+| `c_code_parse_quotes` | `splitFields(line)` | Split on top-level `|` only; the only quote escape is doubled quotes (`""`) and backslash is an ordinary character; `|`, `//` and `,` inside quotes never split; unclosed quote returns `{ err: "E_PARSE", msg }`. |
 | `c_code_deltas_immutable` | `applyDeltas(table, deltas)` | Apply `+row`, `~id.col=val` and `-id` without mutating the input table or rows; unknown row/column or row width mismatch returns `{ err: "E_SCHEMA", msg }`. |
 | `c_code_validate_err` | `validatePacket(packet)` | Validate a one-line MW packet; missing `goal` on `TASK` is `E_MISSING`, newline/unclosed quote is `E_PARSE`, `@tbl` row width mismatch is `E_SCHEMA`; errors return a one-line `op=ERR` reply with `f`/`t` swapped and no `goal=`. |
 
@@ -337,7 +337,7 @@ Three rules are deliberately narrow so ordinary prose is not misclassified:
   `msg`) are excluded from numeric content checks. Known numbers come from
   the input packet plus numbers computable from it: `@tbl` column count, row
   count, row cell counts, `;`/`|` list lengths and parenthesised option lists
-  (such as `tag_if(unverified|partial|unknown)` or `enum(open|done)`).
+  (such as `tag_if(unverified,partial,unknown)` or `enum(open|done)`).
 - **R06_VERDICT_SOFTENING** — matches softening phrase templates ("almost
   valid", "not critical", "minor issue", «в целом корректно», «незначительно»,
   «не критично», «почти валидно», ...) and only when the matched wording is

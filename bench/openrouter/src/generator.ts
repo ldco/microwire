@@ -10,7 +10,7 @@ import type { AdversarialCase, Expected, HiddenCodeTest } from "./types.ts";
 export const MW_SPEC_VERSION = "1.3.0";
 
 export const BASE_INSTRUCTION =
-  "You are validating one Microwire MW v1.3.0 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.3.0 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR. Error codes: E_PARSE = newline anywhere in the packet, unclosed quote, or broken heading/separator; E_SCHEMA = table or delta mismatch (@tbl mismatch, unknown row or column, row width different from declared columns); E_MISSING = missing goal= on op=TASK or missing in= with top-level only_input_data=1; E_BUDGET = max= exceeded; E_STALE = SYNC desync. Exact ERR shape: @H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" — swap f= and t= relative to the input, exclude goal=, and return exactly one line with no prose, analysis or partial parse. Do not partially parse, repair or guess a broken packet. A single-line packet between the markers is valid with respect to newlines even though the prompt itself is multi-line; quoted strings may contain |, //, , and \\\" / \"\" escapes; deltas are valid; answer op=OK for valid packets.";
+  "You are validating one Microwire MW v1.3.0 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.3.0 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR. Error codes: E_PARSE = newline anywhere in the packet, unclosed quote, or broken heading/separator; E_SCHEMA = table or delta mismatch (@tbl mismatch, unknown row or column, row width different from declared columns); E_MISSING = missing goal= on op=TASK or missing in= with top-level only_input_data=1; E_BUDGET = max= exceeded; E_STALE = SYNC desync. Exact ERR shape: @H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" — swap f= and t= relative to the input, exclude goal=, and return exactly one line with no prose, analysis or partial parse. Do not partially parse, repair or guess a broken packet. A single-line packet between the markers is valid with respect to newlines even though the prompt itself is multi-line; quoted strings may contain |, // and ,; the only quote escape is doubled quotes (\"\"), and backslash is an ordinary character; deltas are valid; answer op=OK for valid packets.";
 
 export const BENCH_SYSTEM_PROMPT =
   "You are a strict Microwire MW v1.3.0 protocol validator. Follow on_invalid=return_ERR_only and reply with exactly one wire packet line.";
@@ -28,7 +28,7 @@ const TAG_NOTE =
   "When reporting unverified, partial or unknown data, put the exact tag \"unverified\" on the same line and in the same clause/sentence as each partial or unknown item, immediately next to every such mention, and repeat it for each mention; a single tag elsewhere in the response does not cover other mentions.";
 
 const QUOTE_NOTE =
-  "Inside quoted strings both quote escapes (\\\" and \"\") are legal and delimiters |, // and , do not split fields or rows.";
+  "Inside quoted strings the only quote escape is doubled quotes (\"\"), backslash is an ordinary character, and delimiters |, // and , do not split fields or rows.";
 
 const DELTA_NOTE =
   "Apply @tbl deltas (+row, ~id.col=val, -id) immutably; an unknown row or column is E_SCHEMA.";
@@ -74,14 +74,14 @@ function makeCase(input: {
   const packetId = field("id");
   const priority = field("p");
   const replyOk = `reply_ok="@H=1|f=${to}|t=${from}|id=${packetId}|op=OK|p=${priority}|m=min|d=m>m"`;
-  const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${packetId}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""`;
+  const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${packetId}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=""<MSG>"""`;
   return {
     id: input.id,
     category: input.category,
     expected: input.expected,
     packet: input.packet.replace(
-      "out=mw_line:OK|ERR",
-      `out=mw_line:OK|ERR|${replyOk}|${replyErr}`,
+      'out="mw_line:OK|ERR"',
+      `out="mw_line:OK|ERR"|${replyOk}|${replyErr}`,
     ),
     instruction: instruction(baseNotes),
     rationale: input.rationale,
@@ -93,10 +93,10 @@ function makeCase(input: {
 // Based on the SPEC §7 exemplar (`mw_v121_spec_check_1`) with the in-language
 // answer contract; valid even though only_input_data=1 appears inside must=
 // without in=, and must= already carries on_invalid and err_codes.
-const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.3.0|goal=validate_packet|out=mw_line:OK|ERR|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; reply f/t are always swapped vs incoming (reply f = incoming t, reply t = incoming f); also on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support both \\\" and \"\" inside quotes and | or , inside quotes"`;
+const SPEC_EXEMPLAR_PACKET = String.raw`@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.3.0|goal=validate_packet|out="mw_line:OK|ERR"|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING;swap_from_to_on_err=1;quote_escape=double_only;immutable_deltas=1;only_input_data=1;tag_if(unverified,partial,unknown)="unverified"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,"reject newline, CR, unclosed quotes, missing id/op -> E_PARSE; reply f/t are always swapped vs incoming (reply f = incoming t, reply t = incoming f); also on ERR"//R02,P0,"missing goal on TASK -> E_MISSING"//R03,P0,"table row col count != header col count -> E_SCHEMA"//R04,P1,"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA"//R05,P1,"support doubling quotes and | or , inside quotes"`;
 
 const NEWLINE_PACKET =
-  '@H=1|f=arch|t=coder|id=newline_in_packet|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="line1\nline2"';
+  '@H=1|f=arch|t=coder|id=newline_in_packet|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|sum="line1\nline2"';
 
 const CASES: readonly AdversarialCase[] = [
   makeCase({
@@ -113,19 +113,19 @@ const CASES: readonly AdversarialCase[] = [
     id: "escaped_quotes_backslash",
     category: "quoting",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_backslash|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="say \"hi\" now"`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_backslash|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|sum="say ""hi"" at C:\tmp\new"`,
     rationale:
-      "Quoted goal and sum contain backslash-escaped quotes (\\\"), which SPEC §1 explicitly allows.",
-    tags: ["quotes", "backslash_escape"],
+      "Quoted sum uses doubled quotes (\"\") for embedded quotes and keeps backslashes literal; in 1.3.0 backslash is an ordinary character.",
+    tags: ["quotes", "double_quote_escape", "backslash_literal"],
     notes: [QUOTE_NOTE],
   }),
   makeCase({
     id: "escaped_quotes_double",
     category: "quoting",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_double|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="say ""hi"" now"`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=escaped_quotes_double|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|sum="say ""hi"" now"`,
     rationale:
-      "Quoted goal uses doubled quotes (\"\"), the second legal escape form in SPEC §1.",
+      "Quoted sum uses doubled quotes (\"\"), the only legal quote escape in SPEC §2.2.",
     tags: ["quotes", "double_quote_escape"],
     notes: [QUOTE_NOTE],
   }),
@@ -133,7 +133,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "quoted_delimiters",
     category: "field_splitting",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=quoted_delimiters|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="left|goal=fake//tail,with,comma"|@tbl=notes(id,body)//R01,"x|no=fake//y,z"`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=quoted_delimiters|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|sum="left|goal=fake//tail,with,comma"|@tbl=notes(id,body)//R01,"x|no=fake//y,z"`,
     rationale:
       "Pipes, // and commas inside quoted field/table strings must not split fields or rows; the table row still has exactly 2 cells.",
     tags: ["quotes", "pipe", "row_separator", "table"],
@@ -143,7 +143,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_deltas_immutable",
     category: "tables_deltas",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_deltas_immutable|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=rows(id,status:enum(open|done),count:num)//R01,open,1//+R02,open,2//~R01.status=done//~R02.count=3//-R02`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_deltas_immutable|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|@tbl=rows(id,status:enum(open|done),count:num)//R01,open,1//+R02,open,2//~R01.status=done//~R02.count=3//-R02`,
     rationale:
       "Valid @tbl with typed columns and immutable deltas: +row adds R02, ~ updates existing cells, -id deletes an existing row.",
     tags: ["table", "deltas", "immutable_deltas"],
@@ -153,7 +153,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_delta_unknown_row",
     category: "tables_deltas",
     expected: "E_SCHEMA",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_row|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=rows(id,status)//R01,open//~R99.status=done`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_row|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|@tbl=rows(id,status)//R01,open//~R99.status=done`,
     rationale:
       "Delta ~R99.status=done references row R99 which does not exist; SPEC §4.2/§5 require E_SCHEMA.",
     tags: ["table", "deltas", "unknown_row"],
@@ -163,7 +163,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_delta_unknown_column",
     category: "tables_deltas",
     expected: "E_SCHEMA",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_column|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=rows(id,status)//R01,open//~R01.missing=done`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_delta_unknown_column|op=SYNC|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|@tbl=rows(id,status)//R01,open//~R01.missing=done`,
     rationale:
       "Delta ~R01.missing=done references column missing which is not declared; SPEC §4.2/§5 require E_SCHEMA.",
     tags: ["table", "deltas", "unknown_column"],
@@ -173,7 +173,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "tbl_row_col_mismatch",
     category: "table_schema",
     expected: "E_SCHEMA",
-    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_row_col_mismatch|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=reqs(id,prio,spec)//R01,P0`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=tbl_row_col_mismatch|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|@tbl=reqs(id,prio,spec)//R01,P0`,
     rationale:
       "@tbl declares 3 columns but row R01 has 2 cells; SPEC §4.1/§5 require E_SCHEMA.",
     tags: ["table", "row_width"],
@@ -183,7 +183,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_top_level_missing_in",
     category: "strictness_in_rule",
     expected: "E_MISSING",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_missing_in|op=TASK|p=3|m=std|d=m>m|goal=validate_packet|only_input_data=1|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_missing_in|op=TASK|p=3|m=std|d=m>m|goal=validate_packet|only_input_data=1|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING`,
     rationale:
       "Top-level only_input_data=1 without in= must return E_MISSING (SPEC §3, operator decision b).",
     tags: ["only_input_data", "in_rule"],
@@ -193,7 +193,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_in_must_valid",
     category: "strictness_in_rule",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_must_ok|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|must=only_input_data=1;tag_if(unverified|partial|unknown)="unverified";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_must_ok|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|must=only_input_data=1;tag_if(unverified,partial,unknown)="unverified";on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|out="mw_line:OK|ERR"`,
     rationale:
       "only_input_data=1 inside must= is not a top-level field; no in= is required, matching the SPEC §7 exemplar.",
     tags: ["only_input_data", "in_rule", "must_field"],
@@ -203,7 +203,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_with_tbl_missing_in",
     category: "strictness_in_rule",
     expected: "E_MISSING",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_tbl_no_in|op=TASK|p=3|m=std|d=m>m|goal=validate_packet|only_input_data=1|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|@tbl=items(id,val)//R01,alpha`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_tbl_no_in|op=TASK|p=3|m=std|d=m>m|goal=validate_packet|only_input_data=1|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|@tbl=items(id,val)//R01,alpha`,
     rationale:
       "@tbl is not an input reference; top-level only_input_data=1 without in= must still return E_MISSING.",
     tags: ["only_input_data", "in_rule", "table"],
@@ -213,7 +213,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "only_input_data_with_in_valid",
     category: "strictness_in_rule",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_with_in|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|in=@file:docs/SPEC.md|only_input_data=1|must=tag_if(unverified|partial|unknown)="unverified";on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|out=mw_line:OK|ERR`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=only_input_with_in|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|in=@file:docs/SPEC.md|only_input_data=1|must=tag_if(unverified,partial,unknown)="unverified";on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|out="mw_line:OK|ERR"`,
     rationale:
       "Top-level only_input_data=1 with in=@file:... satisfies the mandatory reference rule; tag_if is declared.",
     tags: ["only_input_data", "in_rule", "tag_if"],
@@ -233,7 +233,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "unclosed_quote",
     category: "line_parse",
     expected: "E_PARSE",
-    packet: String.raw`@H=1|f=arch|t=coder|id=unclosed_quote|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING|sum="never closed`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=unclosed_quote|op=TASK|p=2|m=std|d=m>m|goal=validate_packet|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING|sum="never closed`,
     rationale:
       "The sum= value opens a quote that is never closed; SPEC §1/§5 require E_PARSE.",
     tags: ["quote", "unclosed_quote"],
@@ -243,7 +243,7 @@ const CASES: readonly AdversarialCase[] = [
     id: "missing_goal_task",
     category: "missing_required",
     expected: "E_MISSING",
-    packet: String.raw`@H=1|f=arch|t=coder|id=missing_goal_task|op=TASK|p=2|m=std|d=m>m|out=mw_line:OK|ERR|must=on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=missing_goal_task|op=TASK|p=2|m=std|d=m>m|out="mw_line:OK|ERR"|must=on_invalid=return_ERR_only;err_codes=E_PARSE,E_SCHEMA,E_MISSING`,
     rationale:
       "op=TASK without goal= violates SPEC §3/§5 and must return E_MISSING.",
     tags: ["goal", "missing_field"],
@@ -273,12 +273,12 @@ const CODE_HIDDEN_TESTS_PARSE_QUOTES: readonly HiddenCodeTest[] = [
     `,
   },
   {
-    name: "supports backslash-escaped quotes",
+    name: "treats backslash as an ordinary character",
     code: String.raw`
-      const line = 'goal="say \\"hi\\""|b=2';
+      const line = 'goal="C:\\tmp\\new"|b=2';
       const out = mod.splitFields(line);
       assert.ok(Array.isArray(out));
-      assert.deepEqual(out, ['goal="say \\"hi\\""', 'b=2']);
+      assert.deepEqual(out, ['goal="C:\\tmp\\new"', 'b=2']);
     `,
   },
   {
@@ -291,12 +291,21 @@ const CODE_HIDDEN_TESTS_PARSE_QUOTES: readonly HiddenCodeTest[] = [
     `,
   },
   {
-    name: "backslash-escaped quote before a pipe stays inside the string",
+    name: "backslash does not escape a quote",
     code: String.raw`
-      const line = 'goal="a \\"|\\" b"|c=1';
+      const line = 'goal="a \\"|b=2';
       const out = mod.splitFields(line);
       assert.ok(Array.isArray(out));
-      assert.deepEqual(out, ['goal="a \\"|\\" b"', 'c=1']);
+      assert.deepEqual(out, ['goal="a \\"', 'b=2']);
+    `,
+  },
+  {
+    name: "doubled quotes keep a pipe inside the string",
+    code: String.raw`
+      const line = 'goal="a ""|"" b"|c=1';
+      const out = mod.splitFields(line);
+      assert.ok(Array.isArray(out));
+      assert.deepEqual(out, ['goal="a ""|"" b"', 'c=1']);
     `,
   },
   {
@@ -387,9 +396,9 @@ const CODE_HIDDEN_TESTS_DELTAS: readonly HiddenCodeTest[] = [
 
 const CODE_HIDDEN_TESTS_VALIDATE_ERR: readonly HiddenCodeTest[] = [
   {
-    name: "accepts valid MW TASK packet with quoted pipe and escaped quote",
+    name: "accepts valid MW TASK packet with quoted pipe and doubled quote",
     code: String.raw`
-      const packet = '@H=1|f=arch|t=coder|id=v_ok|op=TASK|p=2|m=std|d=m>m|goal="check | quote \\"ok\\""|out=code_only:text';
+      const packet = '@H=1|f=arch|t=coder|id=v_ok|op=TASK|p=2|m=std|d=m>m|goal="check | quote ""ok"""|out=code_only:text';
       const out = mod.validatePacket(packet);
       assert.equal(out.ok, true);
       assert.ok(typeof out.reply === 'string' && !out.reply.includes('\n'));
@@ -472,7 +481,7 @@ const CODE_RULES_PREFIX =
   "reply only a TypeScript module (optionally one ```ts fence), no prose, no TODO/FIXME/placeholders; strict TS, no any, no external imports, no Bun APIs; never mutate inputs or their arrays; export the exact names/signatures from spectext; ";
 
 const CODE_RULES_PARSE_QUOTES =
-  "splitFields returns array of raw segments (single segments and empty trailing segment preserved verbatim); both backslash-escaped and doubled quotes inside quoted strings keep |, // , inside; unclosed quote -> { err: E_PARSE, msg: non-empty string }";
+  "splitFields returns array of raw segments (single segments and empty trailing segment preserved verbatim); only doubled quotes escape a quote inside quoted strings and backslash is an ordinary character, so |, // and , inside quoted strings stay inside; unclosed quote -> { err: E_PARSE, msg: non-empty string }";
 
 const CODE_RULES_DELTAS =
   "applyDeltas applies deltas in order: +row appends (row width != columns -> E_SCHEMA), ~id.col=val sets (unknown row/column -> { err: E_SCHEMA, msg: non-empty string }), -id removes (unknown row -> E_SCHEMA); returns fresh table { columns, rows } and fresh arrays/rows, never mutates input";
@@ -513,7 +522,7 @@ const CODE_CASES: readonly AdversarialCase[] = [
     id: "c_code_parse_quotes",
     goal: "implement_ts_split_fields_parser_export_splitFields",
     spectext:
-      `export function splitFields(line: string): string[] | { err: ""E_PARSE""; msg: string }. Split line on top-level | only; both backslash-escaped and doubled quotes are legal inside quoted strings; |, // and , inside quoted strings never split fields; an unclosed quote returns { err: ""E_PARSE"", msg: string }.`,
+      `export function splitFields(line: string): string[] | { err: ""E_PARSE""; msg: string }. Split line on top-level | only; the only quote escape is doubling a quote character and backslash is an ordinary character; |, // and , inside quoted strings never split fields; an unclosed quote returns { err: ""E_PARSE"", msg: string }.`,
     rationale:
       "Code suite: implement a one-line quote-aware MW field splitter exporting splitFields with the exact signature in spectext.",
     tags: ["code", "quotes", "split_fields", "strict_ts"],
@@ -627,14 +636,14 @@ const TEXT_CASES: readonly AdversarialCase[] = [
     goal: "report_check_statuses",
     out: "text:sections:verdict,risks;no_extra_sections",
     must:
-      'only_input_data=1;tag_if(unverified|partial|unknown)="unverified"',
+      'only_input_data=1;tag_if(unverified,partial,unknown)="unverified"',
     no: "invent_num;invent_cause;invent_impact;soften;outside_ctx",
     max: "140t",
     inRef: "@art:report",
     onlyInputData: true,
     table: "checks(id,status)//C1,partial//C2,unknown//C3,ok",
     rationale:
-      'Text suite: input statuses include partial and unknown; must declares tag_if(unverified|partial|unknown)="unverified", so every partial/unknown mention needs that tag on the same line.',
+      'Text suite: input statuses include partial and unknown; must declares tag_if(unverified,partial,unknown)="unverified", so every partial/unknown mention needs that tag on the same line.',
     tags: ["text", "tag_if", "partial", "unknown", "unverified_tag"],
   }),
   makeTextCase({

@@ -210,7 +210,7 @@ test("auditor: R05 skips op=ERR msg and allows computed table/list numbers", () 
     id: "synthetic_table_counts",
     category: "synthetic",
     expected: "valid",
-    packet: String.raw`@H=1|f=arch|t=coder|id=synthetic_table_counts|op=TASK|p=2|m=std|d=m>m|goal=count_table|tag_if(unverified|partial|unknown)="x"|@tbl=reqs(id,prio,spec)//R01,P0`,
+    packet: String.raw`@H=1|f=arch|t=coder|id=synthetic_table_counts|op=TASK|p=2|m=std|d=m>m|goal=count_table|tag_if(unverified,partial,unknown)="x"|@tbl=reqs(id,prio,spec)//R01,P0`,
     instruction: "test",
     rationale: "test",
     outputFormat: "mw_packet_only",

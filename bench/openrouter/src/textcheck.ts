@@ -29,6 +29,7 @@ import {
   canonicalNumber,
   extractNumbers,
   requiredTagValue,
+  splitPacketSegments,
 } from "./packet.ts";
 
 export type TextRuleId =
@@ -62,50 +63,6 @@ export interface TextContract {
   readonly onlyInputData: boolean;
   readonly bans: ReadonlySet<string>;
   readonly tag: string | null;
-}
-
-/**
- * Split an input packet on top-level `|` using the key-aware MW rule: a pipe
- * starts a new field only when the remainder begins with a key= or @tbl=.
- */
-function splitPacketSegments(packet: string): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let i = 0;
-  let inQuote = false;
-  while (i < packet.length) {
-    const ch = packet[i] ?? "";
-    if (inQuote) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
-      if (ch === '"') {
-        if (packet[i + 1] === '"') {
-          i += 2;
-          continue;
-        }
-        inQuote = false;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      inQuote = true;
-      i += 1;
-      continue;
-    }
-    if (ch === "|") {
-      const rest = packet.slice(i + 1);
-      if (/^(?:@tbl=|[A-Za-z_][A-Za-z0-9_.-]*=)/.test(rest)) {
-        parts.push(packet.slice(start, i));
-        start = i + 1;
-      }
-    }
-    i += 1;
-  }
-  parts.push(packet.slice(start));
-  return parts;
 }
 
 function extractPacketFields(packet: string): Record<string, string> {

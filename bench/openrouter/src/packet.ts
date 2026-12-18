@@ -31,7 +31,7 @@ export const EMPTY_RESPONSE_PACKET: ParsedResponsePacket = {
 };
 
 /** Split `text` on a literal delimiter outside `"..."` quotes.
- *  Handles both `\"` and `""` quote escapes (SPEC §1). */
+ *  Handles `""` quote escapes; backslash is an ordinary character (SPEC §2.2). */
 export function splitTopLevel(text: string, delimiter: string): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -40,10 +40,6 @@ export function splitTopLevel(text: string, delimiter: string): string[] {
   while (i < text.length) {
     const ch = text[i] ?? "";
     if (inQuote) {
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
       if (ch === '"') {
         if (text[i + 1] === '"') {
           i += 2;
@@ -70,6 +66,69 @@ export function splitTopLevel(text: string, delimiter: string): string[] {
     i += 1;
   }
   parts.push(text.slice(start));
+  return parts;
+}
+
+/** Split an MW packet line on top-level `|` (SPEC §2.1/§2.2): every pipe
+ *  outside quotes splits a segment except `|` inside `enum(...)` column types
+ *  of an `@tbl` header. */
+export function splitPacketSegments(packet: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let inQuote = false;
+  let enumDepth = 0;
+  let tableRows = false;
+  let i = 0;
+  while (i < packet.length) {
+    const ch = packet[i] ?? "";
+    if (inQuote) {
+      if (ch === '"') {
+        if (packet[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        inQuote = false;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inQuote = true;
+      i += 1;
+      continue;
+    }
+    if (!tableRows && packet.startsWith("@tbl=", start)) {
+      if (packet.startsWith("//", i)) {
+        tableRows = true;
+        i += 2;
+        continue;
+      }
+      if (enumDepth === 0 && packet.startsWith("enum(", i)) {
+        enumDepth = 1;
+        i += "enum(".length;
+        continue;
+      }
+      if (enumDepth > 0) {
+        if (ch === "(") {
+          enumDepth += 1;
+        } else if (ch === ")") {
+          enumDepth -= 1;
+        }
+        i += 1;
+        continue;
+      }
+    }
+    if (ch === "|" && enumDepth === 0) {
+      parts.push(packet.slice(start, i));
+      start = i + 1;
+      enumDepth = 0;
+      tableRows = false;
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  parts.push(packet.slice(start));
   return parts;
 }
 
@@ -117,7 +176,7 @@ export function parseResponsePacket(text: string): ParsedResponsePacket {
   if (line === null) {
     return EMPTY_RESPONSE_PACKET;
   }
-  const segments = splitTopLevel(line, "|");
+  const segments = splitPacketSegments(line);
   if (segments[0] !== "@H=1") {
     return EMPTY_RESPONSE_PACKET;
   }

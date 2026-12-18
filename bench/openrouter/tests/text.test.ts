@@ -143,7 +143,7 @@ test("text: cases are marked suite text, mapped in case_suites and prompt uses t
     onlyInput.packet.includes("no=invent_num;invent_cause;invent_impact;soften"),
   );
   const tagCase = byId(textCases, "t_text_tag_unverified");
-  assert.ok(tagCase.packet.includes("tag_if(unverified|partial|unknown)"));
+  assert.ok(tagCase.packet.includes("tag_if(unverified,partial,unknown)"));
   assert.ok(tagCase.packet.includes("C1,partial"));
   assert.ok(tagCase.packet.includes("C2,unknown"));
   assert.equal(parseTextContract(sections.packet).maxWords, 80);
