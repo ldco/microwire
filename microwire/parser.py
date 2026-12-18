@@ -48,7 +48,6 @@ from .types import (
     SPEC_VERSION,
     STRICTNESS_VALUES,
     SUPPORTED_SPEC_VERSIONS,
-    TONE_ALLOWED,
     W_INLINE,
     W_REF,
     W_UNKNOWN,
@@ -975,16 +974,17 @@ def _parse_body_segment(
                 )
             )
     elif key == "tone":
-        tokens = value.split(",") if value else []
-        if not tokens or any(token not in TONE_ALLOWED for token in tokens):
+        if not value:
             errors.append(
                 format_issue(
                     E_SCHEMA,
-                    "tone must be comma-separated directives from {0}, got {1!r}".format(
-                        "|".join(TONE_ALLOWED), value[:32]
+                    "tone must be a numeric equalizer scale over {0}, got ''".format(
+                        "|".join(HUMAN_STATE_KEYS)
                     ),
                 )
             )
+        else:
+            _parse_human_scales(value, errors, field_name="tone")
 
 
 def parse(
@@ -1218,20 +1218,28 @@ def parse(
     )
 
 
-def _parse_human_scales(value: str, errors: List[str]) -> Dict[str, int]:
+def _parse_human_scales(
+    value: str, errors: List[str], field_name: str = "human"
+) -> Dict[str, int]:
     human: Dict[str, int] = {}
     if not value:
         return human
     for part in value.split(","):
         if ":" not in part:
             errors.append(
-                format_issue(E_SCHEMA, "bad human scale entry: {0}".format(part[:24]))
+                format_issue(
+                    E_SCHEMA,
+                    "bad {0} scale entry: {1}".format(field_name, part[:24]),
+                )
             )
             continue
         key, _, val = part.partition(":")
         if key not in HUMAN_STATE_KEYS:
             errors.append(
-                format_issue(E_SCHEMA, "unknown human scale: {0}".format(key[:24]))
+                format_issue(
+                    E_SCHEMA,
+                    "unknown {0} scale: {1}".format(field_name, key[:24]),
+                )
             )
             continue
         if not val.isdigit() or not (0 <= int(val) <= 100):
@@ -1244,7 +1252,10 @@ def _parse_human_scales(value: str, errors: List[str]) -> Dict[str, int]:
             continue
         if key in human:
             errors.append(
-                format_issue(E_SCHEMA, "duplicate human scale: {0}".format(key))
+                format_issue(
+                    E_SCHEMA,
+                    "duplicate {0} scale: {1}".format(field_name, key),
+                )
             )
             continue
         human[key] = int(val)

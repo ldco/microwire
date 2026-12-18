@@ -67,13 +67,9 @@ class TestHumanize(unittest.TestCase):
         humanized = humanize(result.packet)
         self.assertIn("Доделай уже наконец", humanized)
         self.assertIn("злой", humanized)
-        self.assertIn("спокойно", humanized)
-        self.assertIn("по делу", humanized)
-        # The documented compact shape: hint prefix, then the goal.
-        self.assertEqual(
-            "(тон: злой; ответ: спокойно, по делу) Доделай уже наконец",
-            humanized,
-        )
+        # The transpiler does not generate tone=; only read: is rendered.
+        self.assertNotIn("ответ:", humanized)
+        self.assertEqual("(тон: злой) Доделай уже наконец", humanized)
 
     def test_empty_packet_renders_header_line_only(self):
         packet = WirePacket(
@@ -155,12 +151,42 @@ class TestHumanize(unittest.TestCase):
             ),
             fields={
                 "goal": "сделай отчёт",
-                "tone": "calm,action_first,no_fluff,warm,hurry",
+                "tone": "ang:0,irr:0,sat:60,frz:0,urg:20",
             },
         )
         text = humanize(packet)
-        for token in ("спокойно", "по делу", "без воды", "тепло", "срочно"):
-            self.assertIn(token, text)
+        self.assertIn("удовлетворение 60, срочность 20", text)
+        self.assertEqual(
+            "(ответ: удовлетворение 60, срочность 20) сделай отчёт", text
+        )
+        for token in ("злость", "раздражение", "фрустрация"):
+            self.assertNotIn(token, text)
+
+        for bad in (
+            "",
+            "calm",
+            "ang:101",
+            "ang:-1",
+            "ang",
+            "ang:5,ang:6",
+            "ANG:5",
+            "ang: 5",
+            "ang:5,",
+        ):
+            with self.subTest(tone=bad):
+                packet = WirePacket(
+                    header=WireHeader(
+                        from_="u",
+                        to="hermes",
+                        task_id="t1",
+                        op="TASK",
+                        dir_mode="h>m",
+                    ),
+                    fields={"goal": "сделай отчёт", "tone": bad},
+                )
+                text = humanize(packet)
+                self.assertNotIn("ответ:", text)
+                self.assertEqual(text, "сделай отчёт")
 
     def test_generic_packet_includes_must_and_table(self):
         result = parse(strip_eol((ROOT / "examples" / "OK.mw").read_text(encoding="utf-8")))
@@ -242,7 +268,8 @@ class TestM2HCLI(unittest.TestCase):
         proc = run_cli("untranspile", str(ROOT / "examples" / "TASK_H2M.mw"))
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("confirm result matches expectation", proc.stdout)
-        self.assertIn("тепло", proc.stdout)
+        self.assertIn("удовлетворение 60", proc.stdout)
+        self.assertIn("срочность 20", proc.stdout)
         self.assertEqual(proc.stderr, "")
 
     def test_m2h_stdin(self):

@@ -1,1 +1,1 @@
-@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=warm|out="ack 1line"
+@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=ang:0,irr:0,sat:60,frz:0,urg:20|out="ack 1line"

@@ -117,8 +117,8 @@ CANONICAL_FIELD_ORDER = (
     "human",
 )
 
-# Closed vocabulary for ``tone:`` directives (SPEC §3, v1.3.0).
-TONE_ALLOWED = ("calm", "action_first", "no_fluff", "warm", "hurry")
+# ``tone=`` is a numeric equalizer scale over ``HUMAN_STATE_KEYS``
+# (SPEC §3, v1.3.0): integer 0..100 per axis, same notation as ``human=``.
 # ``lang=`` value: ISO 639-1, exactly two lowercase Latin letters.
 LANG_RE = re.compile(r"^[a-z]{2}$")
 

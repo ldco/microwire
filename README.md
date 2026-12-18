@@ -54,9 +54,11 @@ recommended by the author; `in=` is required with top-level `only_input_data=1`,
 `ctx`/`ctx_id` · `ttl` · `stop` · `tone` · `lang` · `read`/`quote`/`sig` (only in `h>m`,
 otherwise `E_SCHEMA`).
 
-- `tone=` — response tone directives, allowed in `h>m`, `m>m`, `m>h`: comma-separated list from
-  the closed vocabulary `calm`, `action_first`, `no_fluff`, `warm`, `hurry` (e.g.
-  `no_fluff,action_first`); an empty or unknown token → `E_SCHEMA`.
+- `tone=` — response tone equalizer, allowed in `h>m`, `m>m`, `m>h`: numeric scale over the
+  `ang` (anger), `irr` (irritation), `sat` (satisfaction), `frz` (frustration), `urg` (urgency)
+  axes 0..100 (same axes as the `h>m` `human=` scales); `axis:integer` comma-separated without
+  spaces (e.g. `ang:0,irr:0,sat:60,frz:0,urg:20`); unknown axis, duplicate axis, value outside
+  0..100, empty value or spaces → `E_SCHEMA`.
 - `lang=` — language of the human answer, allowed in `h>m`, `m>m`, `m>h`: ISO 639-1, exactly
   two lowercase Latin letters (e.g. `ru`, `en`); otherwise `E_SCHEMA`.
 
@@ -134,7 +136,7 @@ Error reply:
 Human input (`h>m`):
 
 ```text
-@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=warm|lang=ru|out="ack 1line"
+@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=ang:0,irr:0,sat:60,frz:0,urg:20|lang=ru|out="ack 1line"
 ```
 
 ### Repository
@@ -181,8 +183,9 @@ Microwire — плоский однострочный текстовый язы�
 Заголовок, синтаксис, поля, таблицы, дельты и коды ошибок — как в английской части: одна
 строка без переносов; разделители `| = ; , //`; кавычки `"..."` с экранированием `\"` и `""`
 (разделители внутри кавычек не режут пакет); `tone=` и `lang=` разрешены в `h>m`, `m>m`, `m>h`
-(`tone=` — из закрытого словаря `calm`, `action_first`, `no_fluff`, `warm`, `hurry`; `lang=` —
-ISO 639-1, две строчные латинские буквы); `read=`/`quote=`/`sig=` — только в `h>m`.
+(`tone=` — числовая шкала-эквалайзер по осям `ang`, `irr`, `sat`, `frz`, `urg` 0..100, нотация
+как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
+строчные латинские буквы); `read=`/`quote=`/`sig=` — только в `h>m`.
 Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
 
 Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не

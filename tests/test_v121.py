@@ -239,11 +239,11 @@ class TestPositiveWireFormat(unittest.TestCase):
 
         h2m = (
             hdr("TASK", d="h>m")
-            + '|goal=g|read=neutral|tone="calm,action_first"|sig="typo,warm"|quote="q"'
+            + '|goal=g|read=neutral|tone="ang:0,irr:0,sat:60,frz:0,urg:20"|sig="typo,warm"|quote="q"'
         )
         h_packet = assert_ok(self, h2m)
         self.assertEqual(h_packet.header.dir_mode, "h>m")
-        self.assertEqual(h_packet.fields["tone"], "calm,action_first")
+        self.assertEqual(h_packet.fields["tone"], "ang:0,irr:0,sat:60,frz:0,urg:20")
 
     def test_budget_within_limit_passes(self):
         packet = assert_ok(self, hdr("TASK") + "|goal=g|max=100t")

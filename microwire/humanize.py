@@ -4,7 +4,7 @@
 into a compact human-readable line:
 
 * for ``h>m`` packets — the ``goal`` prefixed with a Russian ``read:``/``tone:``
-  hint, e.g. ``(тон: злой; ответ: спокойно, по делу) Доделай уже наконец``;
+  hint, e.g. ``(тон: злой; ответ: удовлетворение 60, срочность 20) Доделай уже наконец``;
 * for all other packets — a Russian header clause (``Задача #t14.1 от orch к
   sub:auth, приоритет 1, режим min: <goal>``) followed by the meaningful body
   fields and ``@tbl`` tables as comma-separated rows.
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Tuple
 
-from .types import WireHeader, WirePacket, WireTable
+from .types import HUMAN_STATE_KEYS, WireHeader, WirePacket, WireTable
 
 # ``read:`` -> Russian hint word (see transpile.READ_VOCAB).
 _READ_RU = {
@@ -29,13 +29,13 @@ _READ_RU = {
     "unclear": "неясно",
 }
 
-# ``tone:`` directives -> readable Russian (see transpile.TONE_ALLOWED).
-_TONE_RU = {
-    "calm": "спокойно",
-    "action_first": "по делу",
-    "no_fluff": "без воды",
-    "warm": "тепло",
-    "hurry": "срочно",
+# ``tone:`` equalizer axes -> readable Russian labels (SPEC §3, v1.3.0).
+_TONE_AXIS_RU = {
+    "ang": "злость",
+    "irr": "раздражение",
+    "sat": "удовлетворение",
+    "frz": "фрустрация",
+    "urg": "срочность",
 }
 
 # Operator -> Russian header label.
@@ -100,12 +100,37 @@ def _read_hint(read_value: str) -> str:
 
 
 def _tone_hint(tone_value: str) -> str:
-    raw = _one_line(tone_value)
+    """Render the numeric ``tone=`` equalizer as Russian axis labels.
+
+    Parses the same ``axis:integer`` comma-separated notation as the parser
+    (axes from ``HUMAN_STATE_KEYS``, integers 0..100, no spaces, no duplicate
+    axis). Non-zero axes are shown in canonical order, e.g.
+    ``tone=ang:0,irr:0,sat:60,frz:0,urg:20`` -> ``удовлетворение 60, срочность 20``.
+    An empty or invalid value renders as "".
+    """
+
+    raw = str(tone_value)
     if not raw:
         return ""
-    tokens = [_map_token(part, _TONE_RU) for part in raw.split(",")]
-    tokens = [token for token in tokens if token]
-    return ", ".join(tokens)
+    parsed: Dict[str, int] = {}
+    for part in raw.split(","):
+        if ":" not in part:
+            return ""
+        key, _, val = part.partition(":")
+        if key not in HUMAN_STATE_KEYS or key in parsed:
+            return ""
+        if not val.isdigit():
+            return ""
+        number = int(val)
+        if not (0 <= number <= 100):
+            return ""
+        parsed[key] = number
+    labels = [
+        "{0} {1}".format(_TONE_AXIS_RU[key], parsed[key])
+        for key in HUMAN_STATE_KEYS
+        if parsed.get(key, 0) > 0
+    ]
+    return ", ".join(labels)
 
 
 def _hint_prefix(packet: WirePacket) -> str:

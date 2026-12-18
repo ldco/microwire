@@ -106,7 +106,7 @@ class TestIncoming(unittest.TestCase):
                 "must": ["отчёт срочно"],
                 "no": [],
                 "read": "hurry",
-                "tone": "hurry",
+                "tone": "ang:0,irr:0,sat:0,frz:0,urg:80",
             }
 
         with mock.patch(
@@ -121,7 +121,7 @@ class TestIncoming(unittest.TestCase):
         self.assertEqual(packet.fields.get("out"), "report")
         self.assertEqual(packet.fields.get("must"), "отчёт срочно")
         self.assertEqual(packet.fields.get("read"), "hurry")
-        self.assertEqual(packet.fields.get("tone"), "hurry")
+        self.assertNotIn("tone", packet.fields)
 
     def test_incoming_respects_src_and_dst(self):
         packet = incoming("#mw fix the report", src="u", dst="agent:hermes")
