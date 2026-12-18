@@ -1,4 +1,4 @@
-"""Conformance tests for MW v1.2.1 single-line wire format (SPEC.md)."""
+"""Conformance tests for MW v1.3.0 single-line wire format (SPEC.md)."""
 
 from __future__ import annotations
 
