@@ -57,7 +57,7 @@ STRICTNESS_VALUES = {
     "only_input_data": ("1",),
     "on_invalid": ("return_ERR_only",),
     "swap_from_to_on_err": ("1",),
-    "quote_escape": ("backslash_and_double",),
+    "quote_escape": ("double_only",),
     "immutable_deltas": ("1",),
 }
 

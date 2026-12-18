@@ -7,10 +7,9 @@ with immutable deltas (``+``/``~``/``-``), and the ``E_PARSE`` / ``E_SCHEMA`` /
 
 Design notes (deviations/interpretations documented for the roadmap report):
 
-* ``|`` splits top-level fields only when it is outside quotes and the text
-  after it starts a recognized field key (or ``@tbl=``). This is what lets the
-  canonical §7 exemplar carry the unquoted ``err_codes=E_PARSE|E_SCHEMA|
-  E_MISSING`` inside ``must=...`` without splitting the packet.
+* ``|`` outside quotes always splits top-level segments; values containing
+  ``|`` must be quoted. The only unquoted ``|`` that is not a separator is
+  inside ``enum(...)`` column types (SPEC §2.1/§6.1).
 * ``E_MISSING`` for ``in=``: ``in=`` is mandatory when the packet declares the
   top-level strictness flag ``only_input_data=1`` (the anti-hallucination mode
   forbids outside context, so an input reference is required). ``goal=`` is
@@ -66,9 +65,6 @@ from .types import (
 _ENDPOINT_RE = re.compile(r"^[A-Za-z0-9_:.+\-]+$")
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 _FIELD_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*(?:\([^()]*\))?$")
-_FIELD_START_RE = re.compile(
-    r"(@tbl|[A-Za-z_][A-Za-z0-9_-]*(?:\([^()]*\))?)="
-)
 _CTX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,31}$")
 _TTL_RE = re.compile(r"^(\d+)([smh])$")
 _MAX_RE = re.compile(r"^\s*(\d+)\s*(?:t|tok|tokens?)?\s*$", re.IGNORECASE)
@@ -82,9 +78,6 @@ _ISSUE_CODE_RE = re.compile(r"^([A-Z][A-Z0-9_]*):\s*(.*)$", re.DOTALL)
 INLINE_WARN_CHARS = 240
 ERR_MSG_LIMIT = 200
 
-# Recognized field names for top-level ``|`` splitting (header + body).
-_SPLIT_KEYS = frozenset(KNOWN_KEYS) | frozenset(HEADER_KEYS)
-
 
 # ---------------------------------------------------------------------------
 # Quote-aware lexical helpers
@@ -92,7 +85,10 @@ _SPLIT_KEYS = frozenset(KNOWN_KEYS) | frozenset(HEADER_KEYS)
 
 
 def _parse_quoted_value(raw: str) -> str:
-    """Decode a fully quoted value (``"..."``) with ``\\"`` / ``""`` escapes."""
+    """Decode a fully quoted value (``"..."``): only ``""`` -> ``"`` escapes.
+
+    A backslash is an ordinary character (SPEC §2.1/§2.2).
+    """
 
     if not raw.startswith('"'):
         raise ParseError("expected opening quote")
@@ -101,14 +97,6 @@ def _parse_quoted_value(raw: str) -> str:
     n = len(raw)
     while i < n:
         ch = raw[i]
-        if ch == "\\":
-            if i + 1 < n and raw[i + 1] in ('"', "\\"):
-                out.append(raw[i + 1])
-                i += 2
-                continue
-            out.append("\\")
-            i += 1
-            continue
         if ch == '"':
             if i + 1 < n and raw[i + 1] == '"':
                 out.append('"')
@@ -144,39 +132,25 @@ def _decode_delta_value(raw: str) -> str:
     return raw
 
 
-def _looks_like_field_start(line: str, pos: int) -> bool:
-    match = _FIELD_START_RE.match(line, pos)
-    if not match:
-        return False
-    token = match.group(1)
-    if token == "@tbl":
-        return True
-    base = token.split("(", 1)[0]
-    return base in _SPLIT_KEYS
-
-
 def _scan_and_split_fields(line: str) -> List[str]:
     """Validate quotes/whitespace and split the line at top-level ``|``.
 
-    A ``|`` splits only outside quotes and when the remainder begins with a
-    recognized ``key=`` (or ``@tbl=``). Unquoted ``|`` inside a value such as
-    §7 ``err_codes=E_PARSE|E_SCHEMA|E_MISSING`` is preserved.
+    Every ``|`` outside quotes splits a segment (SPEC §2.1/§2.2), except
+    ``|`` inside an ``enum(...)`` column type in an ``@tbl`` header, where
+    it is part of the type. A segment without ``key=``/``@tbl=`` is rejected
+    later by the body parser with ``E_PARSE``.
     """
 
     segments: List[str] = []
     start = 0
     in_quote = False
+    enum_depth = 0
+    table_rows = False
     i = 0
     n = len(line)
     while i < n:
         ch = line[i]
         if in_quote:
-            if ch == "\\":
-                if i + 1 < n and line[i + 1] in ('"', "\\"):
-                    i += 2
-                    continue
-                i += 1
-                continue
             if ch == '"':
                 if i + 1 < n and line[i + 1] == '"':
                     i += 2
@@ -194,9 +168,29 @@ def _scan_and_split_fields(line: str) -> List[str]:
             raise ParseError(
                 "whitespace outside quotes is forbidden (offset {0})".format(i)
             )
-        if ch == "|" and _looks_like_field_start(line, i + 1):
+        if table_rows is False and line.startswith("@tbl=", start):
+            if line.startswith("//", i):
+                table_rows = True
+                i += 2
+                continue
+            if enum_depth == 0 and line.startswith("enum(", i):
+                enum_depth = 1
+                i += len("enum(")
+                continue
+            if enum_depth > 0:
+                if ch == "(":
+                    enum_depth += 1
+                elif ch == ")":
+                    enum_depth -= 1
+                i += 1
+                continue
+        if ch == "|" and enum_depth == 0:
             segments.append(line[start:i])
             start = i + 1
+            enum_depth = 0
+            table_rows = False
+            i += 1
+            continue
         i += 1
     if in_quote:
         raise ParseError("unclosed quote")
@@ -216,12 +210,6 @@ def _split_quote_aware(text: str, delimiter: str) -> List[str]:
     while i < n:
         ch = text[i]
         if in_quote:
-            if ch == "\\":
-                if i + 1 < n and text[i + 1] in ('"', "\\"):
-                    i += 2
-                    continue
-                i += 1
-                continue
             if ch == '"':
                 if i + 1 < n and text[i + 1] == '"':
                     i += 2
@@ -429,12 +417,6 @@ def _find_top_level_delim(text: str, delimiter: str) -> int:
     while i < n:
         ch = text[i]
         if in_quote:
-            if ch == "\\":
-                if i + 1 < n and text[i + 1] in ('"', "\\"):
-                    i += 2
-                    continue
-                i += 1
-                continue
             if ch == '"':
                 if i + 1 < n and text[i + 1] == '"':
                     i += 2

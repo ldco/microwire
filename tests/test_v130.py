@@ -53,7 +53,7 @@ def assert_error(test: unittest.TestCase, text: str, code: str):
 REPLY_OK = r'@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m'
 REPLY_ERR = (
     r'@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|'
-    r'err=<CODE>|msg=\"<MSG>\"'
+    r'err=<CODE>|msg=""<MSG>""'
 )
 
 
@@ -63,7 +63,7 @@ class TestV130Reply(unittest.TestCase):
             with self.subTest(direction=direction):
                 result = parse(
                     hdr(direction=direction)
-                    + '|goal=g|out=mw_line:OK|ERR|reply_err="'
+                    + '|goal=g|out="mw_line:OK|ERR"|reply_err="'
                     + REPLY_ERR
                     + '"|reply_ok="'
                     + REPLY_OK
@@ -78,11 +78,11 @@ class TestV130Reply(unittest.TestCase):
                 assert result.packet is not None
                 self.assertEqual(
                     result.packet.fields["reply_ok"],
-                    REPLY_OK.replace('\\"', '"'),
+                    REPLY_OK,
                 )
                 self.assertEqual(
                     result.packet.fields["reply_err"],
-                    REPLY_ERR.replace('\\"', '"'),
+                    REPLY_ERR.replace('""', '"'),
                 )
                 formatted = serialize(result.packet)
                 self.assertIn('|reply_ok="' + REPLY_OK + '"', formatted)
@@ -106,7 +106,7 @@ class TestV130Reply(unittest.TestCase):
             with self.subTest(field=field):
                 assert_error(
                     self,
-                    hdr() + '|goal=g|out=mw_line:OK|ERR|' + field + '="OK:@H=1|f=<t>',
+                    hdr() + '|goal=g|out="mw_line:OK|ERR"|' + field + '="OK:@H=1|f=<t>',
                     "E_PARSE",
                 )
 
@@ -116,7 +116,7 @@ class TestV130Rules(unittest.TestCase):
     def test_rules_parses_without_unknown_and_keeps_canonical_order(self):
         result = parse(
             hdr()
-            + '|goal=g|out=mw_line:OK|ERR'
+            + '|goal=g|out="mw_line:OK|ERR"'
             + '|reply_ok="' + REPLY_OK + '"'
             + '|reply_err="' + REPLY_ERR + '"'
             + '|rules="' + self.RULES + '"'
@@ -144,7 +144,7 @@ class TestV130Rules(unittest.TestCase):
     def test_rules_unclosed_quote_is_e_parse(self):
         assert_error(
             self,
-            hdr() + '|goal=g|out=mw_line:OK|ERR|rules="newline -> E_PARSE',
+            hdr() + '|goal=g|out="mw_line:OK|ERR"|rules="newline -> E_PARSE',
             "E_PARSE",
         )
 

@@ -94,8 +94,8 @@ class TestSpecExemplar(unittest.TestCase):
         self.assertEqual(packet.header.mode, "std")
         self.assertEqual(packet.header.dir_mode, "m>m")
         self.assertEqual(packet.fields["spec_ver"], "1.3.0")
-        self.assertIn("err_codes=E_PARSE|E_SCHEMA|E_MISSING", packet.fields["must"])
-        self.assertIn('tag_if(unverified|partial|unknown)="unverified"', packet.fields["must"])
+        self.assertIn("err_codes=E_PARSE,E_SCHEMA,E_MISSING", packet.fields["must"])
+        self.assertIn('tag_if(unverified,partial,unknown)="unverified"', packet.fields["must"])
         self.assertEqual(packet.fields["no"].split(";")[0], "any")
         self.assertEqual(packet.fields["max"], "1400t")
 
@@ -105,7 +105,7 @@ class TestSpecExemplar(unittest.TestCase):
         self.assertEqual(table.columns, ["id", "prio", "spec"])
         self.assertEqual([row[0] for row in table.rows], ["R01", "R02", "R03", "R04", "R05"])
         self.assertIn("E_MISSING", table.rows[1][2])
-        self.assertIn("support both", table.rows[4][2])
+        self.assertIn("support doubling quotes", table.rows[4][2])
 
         formatted = serialize(packet)
         self.assertEqual(len(formatted.splitlines()), 1)
@@ -144,23 +144,38 @@ class TestPositiveWireFormat(unittest.TestCase):
     def test_quoted_values_and_escapes(self):
         text = (
             hdr("TASK", d="m>m")
-            + '|goal="say \\"hi\\" and ""yo"""'
+            + '|goal="say ""hi"" and ""yo"""'
             + '|out="a|b,c//d"'
         )
         packet = assert_ok(self, text)
         self.assertEqual(packet.fields["goal"], 'say "hi" and "yo"')
         self.assertEqual(packet.fields["out"], "a|b,c//d")
+        # Round-trip: serializer doubles quotes and leaves backslash alone.
+        formatted = serialize(packet)
+        self.assertIn('|goal="say ""hi"" and ""yo"""', formatted)
+        self.assertIn('|out="a|b,c//d"', formatted)
 
-    def test_unquoted_pipe_inside_value_is_preserved(self):
-        text = (
-            hdr("TASK")
-            + "|goal=g|must=err_codes=E_PARSE|E_SCHEMA|E_MISSING;flag=1|out=x"
+    def test_double_quote_escape_only(self):
+        packet = assert_ok(self, hdr("TASK") + '|goal=' + '"' * 4)
+        self.assertEqual(packet.fields["goal"], '"')
+        packet = assert_ok(self, hdr("TASK") + '|goal="""quoted"""')
+        self.assertEqual(packet.fields["goal"], '"quoted"')
+        # Backslash is an ordinary character and does not escape a quote.
+        packet = assert_ok(self, hdr("TASK") + '|goal="a\\"')
+        self.assertEqual(packet.fields["goal"], "a\\")
+        # `\"` no longer escapes: the quote closes the value, trailing chars fail.
+        assert_error(self, hdr("TASK") + '|goal="a\\"b"', E_PARSE)
+        assert_error(self, hdr("TASK") + '|goal="a\\""', E_PARSE)
+        self.assertFalse(parse(hdr("TASK") + '|goal="a\\"').errors)
+
+    def test_quoted_pipe_valid_unquoted_pipe_e_parse(self):
+        packet = assert_ok(self, hdr("TASK") + '|goal=g|out="a|b"')
+        self.assertEqual(packet.fields["out"], "a|b")
+        result = assert_error(self, hdr("TASK") + "|goal=g|out=a|b", E_PARSE)
+        self.assertTrue(
+            any("malformed field segment" in issue for issue in result.errors),
+            result.errors,
         )
-        packet = assert_ok(self, text)
-        self.assertEqual(
-            packet.fields["must"], "err_codes=E_PARSE|E_SCHEMA|E_MISSING;flag=1"
-        )
-        self.assertEqual(packet.fields["out"], "x")
 
     def test_table_column_types_and_deltas(self):
         text = (
@@ -191,7 +206,7 @@ class TestPositiveWireFormat(unittest.TestCase):
         text = (
             hdr("CTX")
             + "|in=@file:ctx.md|goal=g|@tbl=t(id,text)//R1,"
-            + '"say \\"hi\\" and ""yo"", a|b//c"'
+            + '"say ""hi"" and ""yo"", a|b//c"'
         )
         table = assert_ok(self, text).tables[0]
         self.assertEqual(table.rows, [["R1", 'say "hi" and "yo", a|b//c']])
@@ -229,13 +244,17 @@ class TestPositiveWireFormat(unittest.TestCase):
             hdr("TASK")
             + "|goal=g|only_input_data=1|in=@file:README.md|no=outside_ctx"
             + "|on_invalid=return_ERR_only|swap_from_to_on_err=1"
-            + "|quote_escape=backslash_and_double|immutable_deltas=1"
+            + "|quote_escape=double_only|immutable_deltas=1"
             + "|stop=on_ambiguity|ttl=600s"
-            + '|tag_if(unverified|partial|unknown)="unverified"'
+            + '|tag_if(unverified,partial,unknown)="unverified"'
         )
         packet = assert_ok(self, strict)
         self.assertEqual(packet.fields["only_input_data"], "1")
-        self.assertEqual(packet.fields["tag_if(unverified|partial|unknown)"], "unverified")
+        self.assertEqual(packet.fields["quote_escape"], "double_only")
+        self.assertEqual(packet.fields["tag_if(unverified,partial,unknown)"], "unverified")
+        # tag_if options are comma-separated.
+        assert_ok(self, hdr("TASK") + '|goal=g|tag_if(a,b,c)="a"')
+        assert_error(self, hdr("TASK") + "|goal=g|quote_escape=single_only", E_SCHEMA)
 
         h2m = (
             hdr("TASK", d="h>m")

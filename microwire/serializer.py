@@ -4,9 +4,10 @@ A packet is rendered as exactly one physical line::
 
     @H=1|f=..|t=..|id=..|op=..|p=..|m=..|d=..|field=..|...|@tbl=..
 
-Values are quoted with ``"..."`` (escaping ``\\`` and ``"`` with a backslash)
-whenever they contain whitespace or a structural delimiter, so the output is
-always re-parseable by :func:`microwire.parser.parse`.
+Values are quoted with ``"..."`` (internal ``"`` doubled as ``""``; backslash
+is an ordinary character) whenever they contain whitespace or a structural
+delimiter, so the output is always re-parseable by
+:func:`microwire.parser.parse`.
 """
 
 from __future__ import annotations
@@ -112,7 +113,7 @@ def _encode_value(value: str) -> str:
     text = str(value)
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
     if _needs_quote(text):
-        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        escaped = text.replace('"', '""')
         return '"' + escaped + '"'
     return text
 
@@ -122,7 +123,7 @@ def _needs_quote(text: str) -> bool:
         return False
     if any(ch.isspace() for ch in text):
         return True
-    if any(ch in text for ch in ('"', "\\", "|", ",")):
+    if any(ch in text for ch in ('"', "|", ",")):
         return True
     if "//" in text:
         return True
@@ -136,12 +137,12 @@ def _encode_cell(value: object, *, first: bool = False) -> str:
         return '""'
     needs_quote = (
         any(ch.isspace() for ch in text)
-        or any(ch in text for ch in (",", "|", '"', "\\"))
+        or any(ch in text for ch in (",", "|", '"'))
         or "//" in text
         or (first and text[:1] in ("+", "~", "-"))
     )
     if needs_quote:
-        escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+        escaped = text.replace('"', '""')
         return '"' + escaped + '"'
     return text
 
@@ -149,8 +150,8 @@ def _encode_cell(value: object, *, first: bool = False) -> str:
 def escape_cell(value: str, first: bool = False) -> str:
     """Escape one table cell for the single-line ``@tbl`` form.
 
-    Cells with commas, ``//``, ``|``, quotes, backslashes or whitespace are
-    wrapped in ``"..."`` (internal ``\\`` and ``"`` are backslash-escaped).
+    Cells with commas, ``//``, ``|``, quotes or whitespace are wrapped in
+    ``"..."`` (internal ``"`` is doubled as ``""``; backslash is ordinary).
     The first cell of a row is quoted when it could be mistaken for a delta
     prefix (``+``, ``~``, ``-``).
     """
