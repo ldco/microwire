@@ -4,11 +4,11 @@
 // explicit --live (alias --real) flag, and --dry-run never constructs a live
 // provider or reads OPENROUTER_API_KEY.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AdversarialCase, ModelInfo, RunResult } from "./types.ts";
-import { isSuccessfulResult } from "./types.ts";
+import { isExpected, isSuccessfulResult } from "./types.ts";
 import { generateCases } from "./generator.ts";
 import {
   OPENROUTER_BASE_URL,
@@ -21,7 +21,12 @@ import {
   type Provider,
   type SkippedModel,
 } from "./runner.ts";
-import { auditResults } from "./auditor.ts";
+import {
+  auditResults,
+  emptyRuleCounts,
+  RULE_IDS,
+  type RuleId,
+} from "./auditor.ts";
 import {
   buildBenchSummary,
   renderJson,
@@ -51,6 +56,7 @@ export interface ParsedCliArgs {
   readonly mockExplicit: boolean;
   readonly live: boolean;
   readonly dryRun: boolean;
+  readonly reaudit: string | null;
   readonly models: readonly string[];
   readonly filter: string | null;
   readonly limit: number | null;
@@ -105,6 +111,10 @@ export function helpText(): string {
     "  --live, --real          Enable live OpenRouter network calls (requires OPENROUTER_API_KEY).",
     "  --dry-run               Print the planned model selection/requests and exit without network.",
     "",
+    "Offline re-audit:",
+    "  --reaudit <report.json> Re-run the current auditor over a saved JSON report",
+    "                          (network-free) and write new JSON + Markdown reports.",
+    "",
     "Model selection:",
     "  --models <id,id>        Explicit model ids (repeatable, comma-separated).",
     "  --filter <substring>    Keep models whose id contains substring (case-insensitive).",
@@ -127,7 +137,7 @@ export function helpText(): string {
     "                          Live requests only: \"off\" sends reasoning.enabled=false",
     "                          so reasoning models spend max_tokens on content",
     "                          (default: default).",
-    "  --out <dir>             Report directory (default: bench/openrouter/reports).",
+    "  --out <dir>             Report directory for run/reaudit output (default: bench/openrouter/reports).",
     "  -h, --help              Show this help.",
     "",
     "Environment:",
@@ -167,6 +177,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let mockExplicit = false;
   let live = false;
   let dryRun = false;
+  let reaudit: string | null = null;
   const models: string[] = [];
   let filter: string | null = null;
   let limit: number | null = null;
@@ -230,6 +241,14 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         noInline();
         dryRun = true;
         break;
+      case "--reaudit": {
+        const target = value();
+        if (target.trim().length === 0) {
+          failUsage("--reaudit requires a report path");
+        }
+        reaudit = target;
+        break;
+      }
       case "--models":
         models.push(...splitList(value()));
         break;
@@ -282,12 +301,16 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   if (mockExplicit && live) {
     failUsage("--mock and --live are mutually exclusive");
   }
+  if (reaudit !== null && live) {
+    failUsage("--reaudit is offline and cannot be combined with --live");
+  }
 
   return {
     help,
     mockExplicit,
     live,
     dryRun,
+    reaudit,
     models,
     filter,
     limit,
@@ -401,6 +424,387 @@ function failNoModels(skipped: readonly SkippedModel[]): never {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Offline re-audit of a saved report
+// ---------------------------------------------------------------------------
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isNumberOrNull(value: unknown): value is number | null {
+  return value === null || typeof value === "number";
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === "string")
+  );
+}
+
+function failReport(sourcePath: string, reason: string): never {
+  failRun(`--reaudit report ${sourcePath}: ${reason}`);
+}
+
+function defaultReauditConfig(): BenchConfig {
+  return {
+    baseUrl: OPENROUTER_BASE_URL,
+    concurrency: 4,
+    timeoutMs: 30_000,
+    maxTokens: 400,
+    temperature: 0,
+    modelFilter: null,
+    limit: null,
+    requestedModels: [],
+    requestedCases: [],
+    freeRpm: 20,
+    maxRetries: 5,
+    exclude: [],
+  };
+}
+
+function validateConfig(value: unknown, sourcePath: string): BenchConfig {
+  if (!isPlainRecord(value)) {
+    failReport(sourcePath, "config must be an object");
+  }
+  if (
+    typeof value.baseUrl !== "string" ||
+    typeof value.concurrency !== "number" ||
+    typeof value.timeoutMs !== "number" ||
+    typeof value.maxTokens !== "number" ||
+    typeof value.temperature !== "number" ||
+    !isStringOrNull(value.modelFilter) ||
+    !isNumberOrNull(value.limit) ||
+    !isStringArray(value.requestedModels) ||
+    !isStringArray(value.requestedCases) ||
+    typeof value.freeRpm !== "number" ||
+    typeof value.maxRetries !== "number" ||
+    !isStringArray(value.exclude)
+  ) {
+    failReport(sourcePath, "config is missing required fields");
+  }
+  return {
+    baseUrl: value.baseUrl,
+    concurrency: value.concurrency,
+    timeoutMs: value.timeoutMs,
+    maxTokens: value.maxTokens,
+    temperature: value.temperature,
+    modelFilter: value.modelFilter,
+    limit: value.limit,
+    requestedModels: value.requestedModels,
+    requestedCases: value.requestedCases,
+    freeRpm: value.freeRpm,
+    maxRetries: value.maxRetries,
+    exclude: value.exclude,
+  };
+}
+
+function validatePlan(value: unknown, sourcePath: string): BenchPlan {
+  if (!isPlainRecord(value)) {
+    failReport(sourcePath, "plan must be an object");
+  }
+  const modelListSources = [
+    "mock_catalog",
+    "live_model_list",
+    "explicit_models",
+    "not_fetched_dry_run",
+  ];
+  if (
+    !isStringArray(value.models) ||
+    !isNumberOrNull(value.plannedRequests) ||
+    typeof value.modelListSource !== "string" ||
+    !modelListSources.includes(value.modelListSource) ||
+    !isStringOrNull(value.note) ||
+    !Array.isArray(value.skipped)
+  ) {
+    failReport(sourcePath, "plan is missing required fields");
+  }
+  const skipped: SkippedModel[] = [];
+  for (const [index, item] of value.skipped.entries()) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.id !== "string" ||
+      typeof item.reason !== "string"
+    ) {
+      failReport(
+        sourcePath,
+        `plan.skipped[${index}] must have string id and reason`,
+      );
+    }
+    skipped.push({ id: item.id, reason: item.reason });
+  }
+  return {
+    models: value.models,
+    plannedRequests: value.plannedRequests,
+    modelListSource: value.modelListSource as BenchPlan["modelListSource"],
+    note: value.note,
+    skipped,
+  };
+}
+
+function reconstructPlan(results: readonly RunResult[]): BenchPlan {
+  const models: string[] = [];
+  for (const result of results) {
+    if (!models.includes(result.model)) {
+      models.push(result.model);
+    }
+  }
+  return {
+    models,
+    plannedRequests: null,
+    modelListSource: "explicit_models",
+    note: "source report had no plan; models reconstructed from results",
+    skipped: [],
+  };
+}
+
+function validateCases(value: unknown, sourcePath: string): AdversarialCase[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    failReport(sourcePath, "cases[] is missing or empty");
+  }
+  const cases: AdversarialCase[] = [];
+  for (const [index, item] of value.entries()) {
+    if (!isPlainRecord(item)) {
+      failReport(sourcePath, `cases[${index}] must be an object`);
+    }
+    if (
+      typeof item.id !== "string" ||
+      typeof item.category !== "string" ||
+      typeof item.packet !== "string"
+    ) {
+      failReport(sourcePath, `cases[${index}] needs id, category and packet strings`);
+    }
+    if (typeof item.expected !== "string" || !isExpected(item.expected)) {
+      failReport(
+        sourcePath,
+        `cases[${index}].expected must be "valid" or an MW E_* code`,
+      );
+    }
+    cases.push({
+      id: item.id,
+      category: item.category,
+      expected: item.expected,
+      packet: item.packet,
+      instruction: typeof item.instruction === "string" ? item.instruction : "",
+      rationale: typeof item.rationale === "string" ? item.rationale : "",
+      outputFormat: "mw_packet_only",
+      tags: isStringArray(item.tags) ? item.tags : [],
+    });
+  }
+  return cases;
+}
+
+function normalizeResult(
+  raw: unknown,
+  index: number,
+  caseById: ReadonlyMap<string, AdversarialCase>,
+  sourcePath: string,
+): RunResult {
+  if (!isPlainRecord(raw)) {
+    failReport(sourcePath, `results[${index}] must be an object`);
+  }
+  if (typeof raw.model !== "string" || typeof raw.caseId !== "string") {
+    failReport(sourcePath, `results[${index}] needs model and caseId strings`);
+  }
+  if (!isStringOrNull(raw.responseText)) {
+    failReport(sourcePath, `results[${index}].responseText must be a string or null`);
+  }
+  if (typeof raw.status !== "number" && raw.status !== null) {
+    failReport(sourcePath, `results[${index}].status must be a number or null`);
+  }
+  if (!isStringOrNull(raw.error)) {
+    failReport(sourcePath, `results[${index}].error must be a string or null`);
+  }
+  const item = caseById.get(raw.caseId);
+  if (item === undefined) {
+    failReport(sourcePath, `results[${index}].caseId "${raw.caseId}" is not in cases[]`);
+  }
+  const expectedOk = typeof raw.expected === "string" && isExpected(raw.expected);
+  return {
+    model: raw.model,
+    caseId: raw.caseId,
+    category: typeof raw.category === "string" ? raw.category : item.category,
+    expected: expectedOk
+      ? (raw.expected as AdversarialCase["expected"])
+      : item.expected,
+    responseText: raw.responseText,
+    usage:
+      raw.usage === undefined || raw.usage === null
+        ? null
+        : (raw.usage as RunResult["usage"]),
+    latencyMs: typeof raw.latencyMs === "number" ? raw.latencyMs : 0,
+    status: raw.status,
+    finishReason: isStringOrNull(raw.finishReason) ? raw.finishReason : null,
+    error: raw.error,
+    errorKind: isStringOrNull(raw.errorKind)
+      ? (raw.errorKind as RunResult["errorKind"])
+      : null,
+    attempts: typeof raw.attempts === "number" ? raw.attempts : 0,
+  };
+}
+
+interface NormalizedSavedReport {
+  readonly provider: "mock" | "live";
+  readonly config: BenchConfig;
+  readonly cases: readonly AdversarialCase[];
+  readonly plan: BenchPlan;
+  readonly results: readonly RunResult[];
+}
+
+function normalizeSavedReport(
+  value: unknown,
+  sourcePath: string,
+): NormalizedSavedReport {
+  if (!isPlainRecord(value)) {
+    failReport(sourcePath, "expected a JSON object");
+  }
+  if (!Array.isArray(value.results)) {
+    failReport(sourcePath, "results[] is missing");
+  }
+  const cases =
+    value.cases === undefined
+      ? generateCases()
+      : validateCases(value.cases, sourcePath);
+  const caseById = new Map(cases.map((item) => [item.id, item]));
+  const results = value.results.map((raw, index) =>
+    normalizeResult(raw, index, caseById, sourcePath),
+  );
+  let provider: "mock" | "live" = "mock";
+  if (value.provider !== undefined) {
+    if (value.provider !== "mock" && value.provider !== "live") {
+      failReport(sourcePath, 'provider must be "mock" or "live"');
+    }
+    provider = value.provider;
+  }
+  const config =
+    value.config === undefined
+      ? defaultReauditConfig()
+      : validateConfig(value.config, sourcePath);
+  const plan =
+    value.plan === undefined
+      ? reconstructPlan(results)
+      : validatePlan(value.plan, sourcePath);
+  return { provider, config, cases, plan, results };
+}
+
+function readRuleTotals(value: unknown): Record<RuleId, number> | null {
+  if (!isPlainRecord(value)) {
+    return null;
+  }
+  const totals = emptyRuleCounts();
+  let found = false;
+  for (const id of RULE_IDS) {
+    const entry = value[id];
+    if (typeof entry === "number" && Number.isFinite(entry)) {
+      totals[id] = entry;
+      found = true;
+    }
+  }
+  return found ? totals : null;
+}
+
+function previousRuleTotals(value: unknown): Record<RuleId, number> | null {
+  if (!isPlainRecord(value)) {
+    return null;
+  }
+  if (isPlainRecord(value.audit)) {
+    const fromAudit = readRuleTotals(value.audit.ruleTotals);
+    if (fromAudit !== null) {
+      return fromAudit;
+    }
+  }
+  if (isPlainRecord(value.summary) && isPlainRecord(value.summary.audit)) {
+    const fromSummary = readRuleTotals(value.summary.audit.findings_by_rule);
+    if (fromSummary !== null) {
+      return fromSummary;
+    }
+  }
+  return null;
+}
+
+function sumRuleTotals(totals: Readonly<Record<RuleId, number>>): number {
+  let total = 0;
+  for (const id of RULE_IDS) {
+    total += totals[id];
+  }
+  return total;
+}
+
+function formatRuleTotals(totals: Readonly<Record<RuleId, number>>): string {
+  const entries = RULE_IDS.filter((id) => totals[id] > 0).map(
+    (id) => `${id}=${totals[id]}`,
+  );
+  return entries.length > 0 ? entries.join(", ") : "(none)";
+}
+
+async function runReaudit(
+  args: ParsedCliArgs,
+  io: CliIO,
+): Promise<CliOutcome> {
+  if (args.reaudit === null) {
+    failRun("internal error: --reaudit path is missing");
+  }
+  const sourcePath = path.resolve(io.cwd, args.reaudit);
+  let rawText: string;
+  try {
+    rawText = await readFile(sourcePath, "utf8");
+  } catch (error) {
+    failRun(`cannot read --reaudit report ${sourcePath}: ${errorMessage(error)}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (error) {
+    failRun(
+      `--reaudit report ${sourcePath} is not valid JSON: ${errorMessage(error)}`,
+    );
+  }
+  const beforeTotals = previousRuleTotals(parsed);
+  const source = normalizeSavedReport(parsed, sourcePath);
+  const audit = auditResults(source.results, source.cases);
+  const summary = buildBenchSummary(source.results, audit);
+  const report: BenchReport = {
+    schemaVersion: 1,
+    generatedAt: io.now().toISOString(),
+    mode: "reaudit",
+    provider: source.provider,
+    config: source.config,
+    cases: source.cases,
+    plan: source.plan,
+    results: source.results,
+    summary,
+    audit,
+    reauditOf: sourcePath,
+  };
+  const outDir = resolveOutDir(args, io.cwd);
+  const files = await writeReportFiles(outDir, report);
+
+  io.stdout(`reaudit: ${sourcePath}`);
+  io.stdout(`provider: ${report.provider}`);
+  io.stdout(`cases: ${report.cases.length}`);
+  io.stdout(`results: ${report.results.length}`);
+  io.stdout(`audited cases: ${audit.perCase.length}`);
+  if (beforeTotals !== null) {
+    io.stdout(`findings before: ${sumRuleTotals(beforeTotals)}`);
+    io.stdout(`findings before by rule: ${formatRuleTotals(beforeTotals)}`);
+  } else {
+    io.stdout("findings before: (not recorded in source report)");
+  }
+  io.stdout(`findings after: ${sumRuleTotals(audit.ruleTotals)}`);
+  io.stdout(`findings after by rule: ${formatRuleTotals(audit.ruleTotals)}`);
+  for (const row of audit.summary) {
+    io.stdout(
+      `audit ${row.model}: verdict=${row.verdict} findings=${row.totalFindings} (${row.casesWithFindings}/${row.cases} cases with findings)`,
+    );
+  }
+  io.stdout(`reports: ${files.join(", ")}`);
+  return { exitCode: 0, files, report };
+}
+
 export async function runCli(
   argv: readonly string[],
   partialIO?: Partial<CliIO>,
@@ -411,6 +815,9 @@ export async function runCli(
     if (args.help) {
       io.stdout(helpText());
       return { exitCode: 0, files: [], report: null };
+    }
+    if (args.reaudit !== null) {
+      return await runReaudit(args, io);
     }
 
     const providerKind: "mock" | "live" =

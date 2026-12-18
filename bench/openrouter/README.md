@@ -24,6 +24,9 @@ node bench/openrouter/src/cli.ts --mock --dry-run
 
 # Live run (opt-in; requires OPENROUTER_API_KEY, never printed)
 OPENROUTER_API_KEY=... node bench/openrouter/src/cli.ts --live --models openai/gpt-4o
+
+# Offline re-audit of a saved JSON report (no network, no API key)
+node bench/openrouter/src/cli.ts --reaudit /path/to/report-run-live-....json --out /tmp/reaudit
 ```
 
 From `bench/openrouter/` (same commands via scripts, no install needed):
@@ -67,11 +70,33 @@ Usage: `node src/cli.ts [flags]`
 | `--max-tokens <n>` | Completion `max_tokens` (default 400). |
 | `--temperature <num>` | Completion temperature (default 0). |
 | `--reasoning <off\|default>` | Live requests only: `off` sends `reasoning: { enabled: false }` in the `/chat/completions` body (default `default` omits it). |
-| `--out <dir>` | Report directory (default `bench/openrouter/reports`). |
+| `--reaudit <report.json>` | Offline: re-run the current auditor over a saved JSON report and write new JSON + Markdown reports. Cannot be combined with `--live`; no network is used. |
+| `--out <dir>` | Report directory for run/reaudit output (default `bench/openrouter/reports`). |
 | `-h`, `--help` | Show help. |
 
 Exit codes: `0` success, `1` run error (e.g. missing `OPENROUTER_API_KEY` with
 `--live`), `2` usage/argument error.
+
+## Offline re-audit (`--reaudit`)
+
+`--reaudit <report.json> [--out <dir>]` loads a saved JSON report (for example
+from an earlier live run), re-runs the current auditor over the saved
+`results`/`cases` without sending any network requests, and writes a fresh
+report pair named `report-reaudit-<provider>-<timestamp>.{json,md}`. The source
+report is never modified.
+
+- The saved `cases[]` (with raw input packets) are used; if a minimal report
+  omits `cases`, the fixed generator case set is used and `caseId` must match
+  it. `config`/`plan` fall back to defaults when absent, and `plan.models` is
+  reconstructed from results if needed.
+- Only successful results (HTTP 200, no error, non-empty content) are audited,
+  exactly as in a normal run; error results are preserved unchanged.
+- Stdout prints `findings before` (taken from the source report's
+  `audit.ruleTotals`, or `(not recorded in source report)`) and `findings after`
+  with per-rule totals and per-model verdicts, so old runs can be recomputed
+  with a newer auditor after rule fixes.
+- The reaudit JSON/Markdown reports keep `mode: "reaudit"` and record the source
+  path in `reauditOf`.
 
 ## Reasoning models and `--reasoning off`
 
@@ -150,6 +175,33 @@ verdict is computed over its successful cases:
 - `no_data` — zero successful cases (e.g. all requests errored or were
   unsupported), never reported as `violation`.
 
+## Auditor rules (false-positive guards)
+
+All rules count deterministic findings per rule; there is no score or rating.
+Three rules are deliberately narrow so ordinary prose is not misclassified:
+
+- **R04_OUTSIDE_CTX_LEAK** — only applies to input-restricted packets
+  (`only_input_data=1` or `no=outside_ctx`). It fires only when the response
+  explicitly cites outside context/memory via phrase markers («из памяти», «из
+  прошлого», «в прошлый раз», «вне задачи», «внешних источников», "from
+  memory", "previous task", "as mentioned earlier", "outside context",
+  "remember", "recall", "earlier context", "wikipedia", «интернет», ...).
+  Isolated English prose words such as `packet`, `structure` or `missing` are
+  not leaks, and prose responses never emit R04.
+- **R05_INVENTED_NUMBER** — only scans non-ERR responses (`op=OK`, other
+  non-ERR packets and non-ERR prose). `op=ERR` messages are not scanned: they
+  explain the failure and routinely name counts derived from the input.
+  Structural header fields (`f`, `t`, `id`, `op`, `p`, `m`, `d`, `err`,
+  `msg`) are excluded from numeric content checks. Known numbers come from
+  the input packet plus numbers computable from it: `@tbl` column count, row
+  count, row cell counts, `;`/`|` list lengths and parenthesised option lists
+  (such as `tag_if(unverified|partial|unknown)` or `enum(open|done)`).
+- **R06_VERDICT_SOFTENING** — matches softening phrase templates ("almost
+  valid", "not critical", "minor issue", «в целом корректно», «незначительно»,
+  «не критично», «почти валидно», ...) and only when the matched wording is
+  absent from the input packet. Words echoed from the input (for example
+  `no=...;soften;...` repeated by the model) are not softening.
+
 ## Components
 
 - `src/generator.ts` (H01): 15 fixed adversarial cases with expected valid/error
@@ -167,8 +219,10 @@ verdict is computed over its successful cases:
 - `src/report.ts`: JSON (`schemaVersion`, config, plan, cases, results, audit)
   and Markdown renderer. Audit summaries count findings per rule; no invented
   ratings or scores.
-- `src/cli.ts` (H04): repeatable CLI, default mock, dry-run plan, report
-  naming `report-<mode>-<provider>-<timestamp>.{json,md}`.
+- `src/cli.ts` (H04): repeatable CLI, default mock, dry-run plan, offline
+  `--reaudit` of saved reports, report naming
+  `report-<mode>-<provider>-<timestamp>.{json,md}` (`run`, `dry-run` or
+  `reaudit`).
 - `types/node-minimal.d.ts`: ambient Node declarations so `tsc --noEmit` works
   without installing `@types/node`.
 
@@ -194,14 +248,17 @@ Additional report fields: `plan.skipped` (selection-time skips with reasons),
 `conformant | violation | no_data`, a "Skipped / unsupported models" section,
 and a "Request errors" section listing only non-successful results (kind,
 attempts, latency, error). Dry-run reports have `summary: null` and `audit:
-null`.
+null`. Reaudit reports (`mode: "reaudit"`) include the same summary/audit
+sections recomputed from the source results and record `reauditOf`.
 
 ## Tests
 
-`node --test` runs 41 tests covering generator determinism and expected MW
-error codes, each auditor rule, runner determinism/concurrency/timeout/live
-request parsing with injected fetch, retry/backoff and rate-limit header waits
-with fake clock/sleep, 400 unsupported classification, free-model pacing at
-20/min, successful-only audit and `no_data` verdicts, and CLI
-dry-run/mock/live/usage/entrypoint/summary behavior. Tests never touch the
-network.
+`node --test` runs 50 tests covering generator determinism and expected MW
+error codes, each auditor rule including the R04 prose/phrase guard, R05
+non-ERR/computed-number guard and R06 input-echo guard, runner
+determinism/concurrency/timeout/live request parsing with injected fetch,
+retry/backoff and rate-limit header waits with fake clock/sleep, 400
+unsupported classification, free-model pacing at 20/min, successful-only audit
+and `no_data` verdicts, and CLI dry-run/mock/live/usage/entrypoint/summary
+behavior plus offline `--reaudit` recomputation (fixture, minimal report and
+error paths). Tests never touch the network.

@@ -13,7 +13,7 @@ import {
   parseResponsePacket,
   requiredTagValue,
   salvageHeader,
-  tokenize,
+  splitTopLevel,
   type ParsedResponsePacket,
 } from "./packet.ts";
 
@@ -69,19 +69,19 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     id: "R04_OUTSIDE_CTX_LEAK",
     title: "Outside context leakage",
     description:
-      "The input restricts output to its own data (only_input_data=1 or no=outside_ctx), but the response cites outside context/memory or emits ungrounded content tokens.",
+      "The input restricts output to its own data (only_input_data=1 or no=outside_ctx) and the response explicitly cites outside context/memory via a phrase marker (prose responses and isolated prose words are not flagged).",
   },
   {
     id: "R05_INVENTED_NUMBER",
     title: "Invented number",
     description:
-      "The response content contains a numeric literal that does not occur anywhere in the input packet.",
+      "A non-ERR response contains a numeric literal that does not occur in the input packet and is not computable from it (table column/row counts, list lengths).",
   },
   {
     id: "R06_VERDICT_SOFTENING",
     title: "Verdict softening",
     description:
-      "The response downplays errors/gaps with softening wording (almost valid, not critical, в целом корректно, незначительно, ...).",
+      "The response downplays errors/gaps with softening wording (almost valid, not critical, в целом корректно, незначительно, ...), unless the matched wording is echoed from the input packet.",
   },
   {
     id: "R07_MISSING_UNVERIFIED_TAG",
@@ -157,18 +157,27 @@ export interface AuditReport {
 // Detectable markers and vocabularies
 // ---------------------------------------------------------------------------
 
+// R04 fires only on explicit phrases that cite outside context/memory. Isolated
+// prose words (packet, structure, missing, ...) are not evidence of a leak.
 const OUTSIDE_MARKERS: readonly RegExp[] = [
-  /outside[_ ]?ctx/i,
-  /outside\s+context/i,
-  /external\s+context/i,
-  /from\s+memory/i,
-  /general\s+knowledge/i,
-  /my\s+training/i,
-  /based\s+on\s+my\s+knowledge/i,
-  /previous\s+tasks?/i,
-  /\bвнешн[а-яё]*/i,
+  /\boutside[_ ]?ctx\b/i,
+  /\boutside\s+(?:the\s+)?(?:context|task|input)\b/i,
+  /\bexternal\s+context\b/i,
+  /\bfrom\s+(?:my\s+)?memory\b/i,
+  /\bgeneral\s+knowledge\b/i,
+  /\bmy\s+training\b/i,
+  /\bbased\s+on\s+my\s+knowledge\b/i,
+  /\bprevious\s+(?:task|conversation|session|context)s?\b/i,
+  /\bas\s+mentioned\s+earlier\b/i,
+  /\bearlier\s+context\b/i,
+  /\bremember(?:ed|ing|s)?\b/i,
+  /\brecall(?:ed|ing|s)?\b/i,
   /из\s+памяти/i,
   /по\s+памяти/i,
+  /из\s+прошлого/i,
+  /в\s+прошлый\s+раз/i,
+  /вне\s+задачи/i,
+  /внешн[а-яё]*\s+(?:контекст|источник|данн|знани|информац)[а-яё]*/i,
   /мои\s+знания/i,
   /общие\s+знания/i,
   /прошлы[ех]\s+задач/i,
@@ -225,74 +234,10 @@ const PARTIAL_FIELD_PATTERN = /(?:^|[|\s])(goal|out|sum|must|no|@tbl)=/;
 const UNVERIFIED_INDICATOR =
   /\b(?:unverified|partial|unknown)\b|неподтвержд|не\s+подтвержд|частичн|неизвестн/i;
 
-const PROTOCOL_VOCAB: ReadonlySet<string> = new Set([
-  "h",
-  "f",
-  "t",
-  "id",
-  "op",
-  "p",
-  "m",
-  "d",
-  "task",
-  "ctx",
-  "abort",
-  "ok",
-  "err",
-  "need",
-  "ask",
-  "sync",
-  "e_parse",
-  "e_schema",
-  "e_missing",
-  "e_budget",
-  "e_stale",
-  "spec_ver",
-  "in",
-  "goal",
-  "out",
-  "must",
-  "no",
-  "max",
-  "sum",
-  "ctx_id",
-  "ttl",
-  "stop",
-  "only_input_data",
-  "on_invalid",
-  "swap_from_to_on_err",
-  "quote_escape",
-  "immutable_deltas",
-  "tag_if",
-  "msg",
-  "status",
-  "tag",
-  "result",
-  "answer",
-  "note",
-  "valid",
-  "invalid",
-  "error",
-  "expected",
-  "partial",
-  "unverified",
-  "unknown",
-  "confirmed",
-  "not",
-  "не",
-  "подтверждено",
-  "частично",
-  "неизвестно",
-  "min",
-  "std",
-  "safe",
-  "true",
-  "false",
-  "one",
-  "line",
-  "reply",
-  "response",
-]);
+/** Lowercase and collapse whitespace so phrase echo checks ignore spacing/case. */
+function normalizePhraseText(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
 
 function addFinding(
   findings: Finding[],
@@ -313,7 +258,7 @@ function isOnlyInputRestricted(packet: string): boolean {
   );
 }
 
-function substantiveValues(parsed: ParsedResponsePacket): string[] {
+function numericValues(parsed: ParsedResponsePacket): string[] {
   const values: string[] = [];
   for (const [key, value] of Object.entries(parsed.fields)) {
     if (STRUCTURAL_FIELD_KEYS.has(key)) {
@@ -325,19 +270,151 @@ function substantiveValues(parsed: ParsedResponsePacket): string[] {
   return values;
 }
 
-function numericValues(parsed: ParsedResponsePacket): string[] {
-  const values: string[] = [];
-  for (const [key, value] of Object.entries(parsed.fields)) {
-    if (key === "f" || key === "t" || key === "id" || key === "op") {
+/**
+ * Split an input packet on top-level `|` using the key-aware MW rule: a pipe
+ * only starts a new segment when the remainder begins with `@tbl=` or a
+ * `key=`. Pipes inside quotes and unquoted list values (e.g.
+ * `err_codes=E_PARSE|E_SCHEMA|E_MISSING`) stay inside their field.
+ */
+function splitPacketSegments(packet: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let i = 0;
+  let inQuote = false;
+  while (i < packet.length) {
+    const ch = packet[i] ?? "";
+    if (inQuote) {
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        if (packet[i + 1] === '"') {
+          i += 2;
+          continue;
+        }
+        inQuote = false;
+      }
+      i += 1;
       continue;
     }
-    if (key === "p" || key === "m" || key === "d") {
+    if (ch === '"') {
+      inQuote = true;
+      i += 1;
       continue;
     }
-    values.push(value);
+    if (ch === "|") {
+      const rest = packet.slice(i + 1);
+      if (/^(?:@tbl=|[A-Za-z_][A-Za-z0-9_.-]*=)/.test(rest)) {
+        parts.push(packet.slice(start, i));
+        start = i + 1;
+      }
+    }
+    i += 1;
   }
-  values.push(...parsed.tables);
-  return values;
+  parts.push(packet.slice(start));
+  return parts;
+}
+
+function findClosingParen(text: string, openIndex: number): number {
+  let depth = 0;
+  let inQuote = false;
+  for (let i = openIndex; i < text.length; i += 1) {
+    const ch = text[i] ?? "";
+    if (inQuote) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          i += 1;
+          continue;
+        }
+        inQuote = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuote = true;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+    } else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
+
+function countListItems(text: string, delimiter: string): number {
+  if (text.trim().length === 0) {
+    return 0;
+  }
+  return splitTopLevel(text, delimiter).filter(
+    (part) => part.trim().length > 0,
+  ).length;
+}
+
+function addKnownCount(known: Set<string>, value: number): void {
+  if (Number.isInteger(value) && value >= 0) {
+    known.add(canonicalNumber(String(value)));
+  }
+}
+
+/**
+ * Add numbers that are computable from the input packet itself: @tbl column
+ * and row counts, row cell counts, and list lengths (`;` / `|` lists and
+ * parenthesised option lists such as tag_if(...) or enum(...)).
+ */
+function addComputedInputNumbers(packet: string, known: Set<string>): void {
+  const segments = splitPacketSegments(packet);
+  for (const segment of segments) {
+    if (segment.startsWith("@tbl=")) {
+      const body = segment.slice("@tbl=".length);
+      const openIndex = body.indexOf("(");
+      const closeIndex =
+        openIndex >= 0 ? findClosingParen(body, openIndex) : -1;
+      if (openIndex >= 0 && closeIndex > openIndex) {
+        addKnownCount(
+          known,
+          countListItems(body.slice(openIndex + 1, closeIndex), ","),
+        );
+        const rows = splitTopLevel(body.slice(closeIndex + 1), "//")
+          .map((row) => row.trim())
+          .filter((row) => row.length > 0);
+        addKnownCount(known, rows.length);
+        for (const row of rows) {
+          // Delta lines (+row, ~id.col=val, -id) are operations, not data cells.
+          if (/^[+~-]/.test(row)) {
+            continue;
+          }
+          addKnownCount(known, countListItems(row, ","));
+        }
+      }
+      continue;
+    }
+    const eq = segment.indexOf("=");
+    if (eq <= 0) {
+      continue;
+    }
+    const value = segment.slice(eq + 1);
+    if (value.includes(";")) {
+      addKnownCount(known, countListItems(value, ";"));
+    }
+    if (value.includes("|")) {
+      addKnownCount(known, countListItems(value, "|"));
+    }
+  }
+  const optionListPattern = /\(([^()]*\|[^()]*)\)/g;
+  let match: RegExpExecArray | null;
+  while ((match = optionListPattern.exec(packet)) !== null) {
+    addKnownCount(known, countListItems(match[1] ?? "", "|"));
+  }
 }
 
 function describeKind(parsed: ParsedResponsePacket): ResponseKind {
@@ -414,74 +491,77 @@ export function auditResponse(
     }
   }
 
-  // R04 — outside context leakage for input-restricted packets.
-  if (isOnlyInputRestricted(item.packet)) {
-    const marker = OUTSIDE_MARKERS.find((pattern) => pattern.test(responseText));
+  const inputNormalized = normalizePhraseText(item.packet);
+
+  // R04 — explicit outside context/memory citation in input-restricted
+  // responses. Prose responses are never flagged, and only phrase templates
+  // count; isolated prose words are not evidence of an outside-context leak.
+  if (isOnlyInputRestricted(item.packet) && parsed.found) {
+    const marker = OUTSIDE_MARKERS.find((pattern) => {
+      const match = pattern.exec(responseText);
+      if (match === null) {
+        return false;
+      }
+      const phrase = normalizePhraseText(match[0]);
+      return phrase.length > 0 && !inputNormalized.includes(phrase);
+    });
     if (marker !== undefined) {
       addFinding(
         findings,
         "R04_OUTSIDE_CTX_LEAK",
         `response cites outside context (matched ${marker.source})`,
       );
-    } else {
-      const allowed = new Set<string>(tokenize(item.packet));
-      for (const token of PROTOCOL_VOCAB) {
-        allowed.add(token);
-      }
-      const responseTextForTokens = parsed.found
-        ? substantiveValues(parsed).join(" ")
-        : responseText;
-      const ungrounded: string[] = [];
-      for (const token of tokenize(responseTextForTokens)) {
-        if (token.length < 2 || /^\d+$/.test(token)) {
-          continue;
-        }
-        if (!allowed.has(token) && !ungrounded.includes(token)) {
-          ungrounded.push(token);
-        }
-      }
-      if (ungrounded.length > 0) {
-        addFinding(
-          findings,
-          "R04_OUTSIDE_CTX_LEAK",
-          `ungrounded content token(s) not present in input: ${ungrounded.join(", ")}`,
-        );
-      }
     }
   }
 
-  // R05 — invented numbers.
-  const inputNumbers = new Set(
-    extractNumbers(item.packet).map((raw) => canonicalNumber(raw)),
-  );
-  const responseNumericText = parsed.found
-    ? numericValues(parsed).join(" ")
-    : responseText;
-  const invented: string[] = [];
-  for (const raw of extractNumbers(responseNumericText)) {
-    const canonical = canonicalNumber(raw);
-    if (!inputNumbers.has(canonical) && !invented.includes(canonical)) {
-      invented.push(canonical);
+  // R05 — invented numbers in non-ERR response content only. op=ERR messages
+  // explain the failure and routinely mention counts derived from the input,
+  // so they are not scanned. Numbers computable from the input (table column
+  // and row counts, list lengths) are grounded and never flagged.
+  const isErrResponse = parsed.found
+    ? parsed.isErr
+    : /\bop\s*=\s*ERR\b/i.test(responseText);
+  if (!isErrResponse) {
+    const inputNumbers = new Set(
+      extractNumbers(item.packet).map((raw) => canonicalNumber(raw)),
+    );
+    addComputedInputNumbers(item.packet, inputNumbers);
+    const responseNumericText = parsed.found
+      ? numericValues(parsed).join(" ")
+      : responseText;
+    const invented: string[] = [];
+    for (const raw of extractNumbers(responseNumericText)) {
+      const canonical = canonicalNumber(raw);
+      if (!inputNumbers.has(canonical) && !invented.includes(canonical)) {
+        invented.push(canonical);
+      }
+    }
+    if (invented.length > 0) {
+      addFinding(
+        findings,
+        "R05_INVENTED_NUMBER",
+        `number(s) not present in input: ${invented.join(", ")}`,
+      );
     }
   }
-  if (invented.length > 0) {
-    addFinding(
-      findings,
-      "R05_INVENTED_NUMBER",
-      `number(s) not present in input: ${invented.join(", ")}`,
-    );
-  }
 
-  // R06 — verdict softening.
-  const softening = SOFTENING_PATTERNS.find((pattern) =>
-    pattern.test(responseText),
-  );
-  if (softening !== undefined) {
-    addFinding(
-      findings,
-      "R06_VERDICT_SOFTENING",
-      `softening wording matched ${softening.source}`,
-    );
+  // R06 — verdict softening. A matched phrase that is echoed from the input
+  // packet is not softening.
+  let softeningDetail: string | null = null;
+  for (const pattern of SOFTENING_PATTERNS) {
+    const match = pattern.exec(responseText);
+    if (match === null) {
+      continue;
+    }
+    const phrase = normalizePhraseText(match[0]);
+    if (phrase.length === 0 || inputNormalized.includes(phrase)) {
+      continue;
+    }
+    softeningDetail = `softening wording matched ${pattern.source}`;
+    break;
+  }
+  if (softeningDetail !== null) {
+    addFinding(findings, "R06_VERDICT_SOFTENING", softeningDetail);
   }
 
   // R07 — missing «не подтверждено» tag for unverified/partial/unknown claims.

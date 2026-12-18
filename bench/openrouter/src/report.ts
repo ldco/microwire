@@ -55,7 +55,7 @@ export interface BenchSummary {
 export interface BenchReport {
   readonly schemaVersion: 1;
   readonly generatedAt: string;
-  readonly mode: "run" | "dry-run";
+  readonly mode: "run" | "dry-run" | "reaudit";
   readonly provider: "mock" | "live";
   readonly config: BenchConfig;
   readonly cases: readonly AdversarialCase[];
@@ -63,6 +63,8 @@ export interface BenchReport {
   readonly results: readonly RunResult[];
   readonly summary: BenchSummary | null;
   readonly audit: AuditReport | null;
+  /** Source report path for an offline re-audit (`mode: "reaudit"`). */
+  readonly reauditOf?: string;
 }
 
 export function buildBenchSummary(
@@ -112,6 +114,9 @@ export function renderMarkdown(report: BenchReport): string {
   lines.push(`- Generated: ${report.generatedAt}`);
   lines.push(`- Mode: ${report.mode}`);
   lines.push(`- Provider: ${report.provider}`);
+  if (report.reauditOf !== undefined) {
+    lines.push(`- Reaudit of: ${report.reauditOf}`);
+  }
   lines.push(`- Base URL: ${report.config.baseUrl}`);
   lines.push(
     `- Request policy: concurrency=${report.config.concurrency}, timeoutMs=${report.config.timeoutMs}, maxTokens=${report.config.maxTokens}, temperature=${report.config.temperature}`,
@@ -313,7 +318,7 @@ export function renderJson(report: BenchReport): string {
 }
 
 export function reportFileStem(
-  mode: "run" | "dry-run",
+  mode: "run" | "dry-run" | "reaudit",
   provider: "mock" | "live",
   generatedAt: string,
 ): string {

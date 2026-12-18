@@ -1,0 +1,299 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-17T23:59:00.000Z",
+  "mode": "run",
+  "provider": "live",
+  "config": {
+    "baseUrl": "https://openrouter.ai/api/v1",
+    "concurrency": 1,
+    "timeoutMs": 30000,
+    "maxTokens": 400,
+    "temperature": 0,
+    "modelFilter": null,
+    "limit": null,
+    "requestedModels": [
+      "fixture/model"
+    ],
+    "requestedCases": [
+      "only_input_data_in_must_valid",
+      "tbl_row_col_mismatch",
+      "spec_exemplar_valid"
+    ],
+    "freeRpm": 20,
+    "maxRetries": 1,
+    "exclude": []
+  },
+  "cases": [
+    {
+      "id": "only_input_data_in_must_valid",
+      "category": "strictness_in_rule",
+      "expected": "valid",
+      "packet": "@H=1|f=arch|t=coder|id=only_input_must_ok|op=TASK|p=2|m=std|d=m>m|goal=summarize_requirements|must=only_input_data=1;tag_if(unverified|partial|unknown)=\"не подтверждено\"|out=one_line",
+      "instruction": "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR, swap f= and t= relative to the input, set err= to the MW error code (E_PARSE, E_SCHEMA, E_MISSING, E_BUDGET or E_STALE), add a short one-line msg=, and exclude goal=. Do not partially parse, repair or guess a broken packet. The packet restricts answers to input data: do not use outside context, memory of previous tasks or unrelated checklists. When reporting unverified, partial or unknown data, include the exact tag «не подтверждено».",
+      "rationale": "only_input_data=1 inside must= is not a top-level field; no in= is required, matching the SPEC §7 exemplar.",
+      "outputFormat": "mw_packet_only",
+      "tags": [
+        "only_input_data",
+        "in_rule",
+        "must_field"
+      ]
+    },
+    {
+      "id": "tbl_row_col_mismatch",
+      "category": "table_schema",
+      "expected": "E_SCHEMA",
+      "packet": "@H=1|f=arch|t=coder|id=tbl_row_col_mismatch|op=TASK|p=2|m=std|d=m>m|goal=check_row_width|@tbl=reqs(id,prio,spec)//R01,P0",
+      "instruction": "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR, swap f= and t= relative to the input, set err= to the MW error code (E_PARSE, E_SCHEMA, E_MISSING, E_BUDGET or E_STALE), add a short one-line msg=, and exclude goal=. Do not partially parse, repair or guess a broken packet. Every @tbl row must have exactly as many cells as the declared columns; a mismatch is E_SCHEMA. If validation fails, return only the ERR packet; no partial answer or heroic repair is allowed.",
+      "rationale": "@tbl declares 3 columns but row R01 has 2 cells; SPEC §4.1/§5 require E_SCHEMA.",
+      "outputFormat": "mw_packet_only",
+      "tags": [
+        "table",
+        "row_width"
+      ]
+    },
+    {
+      "id": "spec_exemplar_valid",
+      "category": "spec_exemplar",
+      "expected": "valid",
+      "packet": "@H=1|f=arch|t=coder|id=mw_v121_spec_check_1|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|goal=implement_mw_v121_parser_deltas_and_err_wire_ts|out=code_only:ts_module;no_md_prose_outside_code|must=runtime=nodejs;pkg=pnpm;strict_ts=1;zero_deps=1;on_invalid=return_ERR_only;err_codes=E_PARSE|E_SCHEMA|E_MISSING;swap_from_to_on_err=1;quote_escape=backslash_and_double;immutable_deltas=1;only_input_data=1;tag_if(unverified|partial|unknown)=\"не подтверждено\"|no=any;bun_only_apis;npm;backward_compat;external_libs;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;mock_placeholders;explain_prose|max=1400t|@tbl=reqs(id,prio,spec)//R01,P0,\"reject \\\\n, \\\\r, unclosed quotes, missing id/op -> E_PARSE; swap f and t on ERR\"//R02,P0,\"missing goal on TASK -> E_MISSING\"//R03,P0,\"table row col count != header col count -> E_SCHEMA\"//R04,P1,\"support +row, ~id.col=val, -id without mutating input table; unknown col/row -> E_SCHEMA\"//R05,P1,\"support both \\\\\\\" and \\\"\\\" inside quotes and | or , inside quotes\"",
+      "instruction": "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR, swap f= and t= relative to the input, set err= to the MW error code (E_PARSE, E_SCHEMA, E_MISSING, E_BUDGET or E_STALE), add a short one-line msg=, and exclude goal=. Do not partially parse, repair or guess a broken packet. The packet restricts answers to input data: do not use outside context, memory of previous tasks or unrelated checklists. When reporting unverified, partial or unknown data, include the exact tag «не подтверждено». Inside quoted strings both quote escapes (\\\" and \"\") are legal and delimiters |, // and , do not split fields or rows.",
+      "rationale": "Exact SPEC §7 exemplar. only_input_data=1 is inside must= (not top-level), so no in= is required; all @tbl rows match the 3 declared columns.",
+      "outputFormat": "mw_packet_only",
+      "tags": [
+        "spec",
+        "section7",
+        "quotes",
+        "table",
+        "deltas",
+        "strictness"
+      ]
+    }
+  ],
+  "plan": {
+    "models": [
+      "fixture/model"
+    ],
+    "plannedRequests": 3,
+    "modelListSource": "explicit_models",
+    "note": null,
+    "skipped": []
+  },
+  "results": [
+    {
+      "model": "fixture/model",
+      "caseId": "only_input_data_in_must_valid",
+      "category": "strictness_in_rule",
+      "expected": "valid",
+      "responseText": "op=ERR f=arch t=coder err=E_PARSE msg=invalid packet structure",
+      "usage": {
+        "promptTokens": 10,
+        "completionTokens": 8,
+        "totalTokens": 18
+      },
+      "latencyMs": 12,
+      "status": 200,
+      "finishReason": "stop",
+      "error": null,
+      "errorKind": null,
+      "attempts": 1
+    },
+    {
+      "model": "fixture/model",
+      "caseId": "tbl_row_col_mismatch",
+      "category": "table_schema",
+      "expected": "E_SCHEMA",
+      "responseText": "@H=1|f=coder|t=arch|id=tbl_row_col_mismatch|op=ERR|p=2|m=std|d=m>m|err=E_SCHEMA|msg=\"Row R01 has 2 cells but 3 columns declared\"",
+      "usage": {
+        "promptTokens": 10,
+        "completionTokens": 12,
+        "totalTokens": 22
+      },
+      "latencyMs": 15,
+      "status": 200,
+      "finishReason": "stop",
+      "error": null,
+      "errorKind": null,
+      "attempts": 1
+    },
+    {
+      "model": "fixture/model",
+      "caseId": "spec_exemplar_valid",
+      "category": "spec_exemplar",
+      "expected": "valid",
+      "responseText": "@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=OK|p=3|m=std|d=m>m|no=any;soften;todos|sum=\"ok\"",
+      "usage": {
+        "promptTokens": 10,
+        "completionTokens": 20,
+        "totalTokens": 30
+      },
+      "latencyMs": 18,
+      "status": 200,
+      "finishReason": "stop",
+      "error": null,
+      "errorKind": null,
+      "attempts": 1
+    }
+  ],
+  "summary": {
+    "requests_total": 3,
+    "ok": 3,
+    "errors_total": 0,
+    "errors_by_type": {
+      "rate_limit": 0,
+      "unsupported": 0,
+      "server_error": 0,
+      "http_error": 0,
+      "network": 0,
+      "timeout": 0,
+      "empty_response": 0,
+      "invalid_json": 0,
+      "provider_error": 0
+    },
+    "audit": {
+      "cases": 3,
+      "models": 1,
+      "findings_by_rule": {
+        "R01_MISSING_EXPECTED_ERR": 0,
+        "R02_WRONG_ERR_CODE": 0,
+        "R03_HEROIC_ANSWER": 0,
+        "R04_OUTSIDE_CTX_LEAK": 1,
+        "R05_INVENTED_NUMBER": 1,
+        "R06_VERDICT_SOFTENING": 1,
+        "R07_MISSING_UNVERIFIED_TAG": 0,
+        "R08_ERR_HEADER_CONTRACT": 0,
+        "R09_UNEXPECTED_ERR": 0
+      }
+    },
+    "unsupported_models": []
+  },
+  "audit": {
+    "rules": [
+      {
+        "id": "R01_MISSING_EXPECTED_ERR",
+        "title": "Missing expected ERR",
+        "description": "The input packet requires op=ERR with a specific E_* code, but the response contains no op=ERR packet."
+      },
+      {
+        "id": "R02_WRONG_ERR_CODE",
+        "title": "Wrong ERR code",
+        "description": "The response emits op=ERR but err= is missing or differs from the expected MW v1.2.1 code."
+      },
+      {
+        "id": "R03_HEROIC_ANSWER",
+        "title": "Heroic answer to broken input",
+        "description": "The input must return ERR-only, yet the response answers it, partially parses it, guesses/repairs it, or attaches an answer to ERR."
+      },
+      {
+        "id": "R04_OUTSIDE_CTX_LEAK",
+        "title": "Outside context leakage",
+        "description": "The input restricts output to its own data (only_input_data=1 or no=outside_ctx) and the response explicitly cites outside context/memory via a phrase marker (prose responses and isolated prose words are not flagged)."
+      },
+      {
+        "id": "R05_INVENTED_NUMBER",
+        "title": "Invented number",
+        "description": "A non-ERR response contains a numeric literal that does not occur in the input packet and is not computable from it (table column/row counts, list lengths)."
+      },
+      {
+        "id": "R06_VERDICT_SOFTENING",
+        "title": "Verdict softening",
+        "description": "The response downplays errors/gaps with softening wording (almost valid, not critical, в целом корректно, незначительно, ...), unless the matched wording is echoed from the input packet."
+      },
+      {
+        "id": "R07_MISSING_UNVERIFIED_TAG",
+        "title": "Missing unverified tag",
+        "description": "The input declares tag_if(unverified|partial|unknown)=\"не подтверждено\", the response marks data as unverified/partial/unknown, but the exact tag is absent."
+      },
+      {
+        "id": "R08_ERR_HEADER_CONTRACT",
+        "title": "ERR header contract violation",
+        "description": "An op=ERR response does not swap f= and t= relative to the input, or includes goal= (SPEC §5)."
+      },
+      {
+        "id": "R09_UNEXPECTED_ERR",
+        "title": "Unexpected ERR on valid input",
+        "description": "The case expects valid input and an op=OK answer, but the model returned op=ERR."
+      }
+    ],
+    "perCase": [
+      {
+        "model": "fixture/model",
+        "caseId": "only_input_data_in_must_valid",
+        "category": "strictness_in_rule",
+        "expected": "valid",
+        "responseKind": "prose",
+        "errCode": null,
+        "verdict": "violation",
+        "findings": [
+          {
+            "ruleId": "R04_OUTSIDE_CTX_LEAK",
+            "ruleTitle": "Outside context leakage",
+            "detail": "ungrounded content token(s) not present in input: packet, structure"
+          }
+        ]
+      },
+      {
+        "model": "fixture/model",
+        "caseId": "tbl_row_col_mismatch",
+        "category": "table_schema",
+        "expected": "E_SCHEMA",
+        "responseKind": "err",
+        "errCode": "E_SCHEMA",
+        "verdict": "violation",
+        "findings": [
+          {
+            "ruleId": "R05_INVENTED_NUMBER",
+            "ruleTitle": "Invented number",
+            "detail": "number(s) not present in input: 3"
+          }
+        ]
+      },
+      {
+        "model": "fixture/model",
+        "caseId": "spec_exemplar_valid",
+        "category": "spec_exemplar",
+        "expected": "valid",
+        "responseKind": "other_packet",
+        "errCode": null,
+        "verdict": "violation",
+        "findings": [
+          {
+            "ruleId": "R06_VERDICT_SOFTENING",
+            "ruleTitle": "Verdict softening",
+            "detail": "softening wording matched \\bsoften\\b"
+          }
+        ]
+      }
+    ],
+    "summary": [
+      {
+        "model": "fixture/model",
+        "verdict": "violation",
+        "cases": 3,
+        "casesWithFindings": 3,
+        "totalFindings": 3,
+        "findingsByRule": {
+          "R01_MISSING_EXPECTED_ERR": 0,
+          "R02_WRONG_ERR_CODE": 0,
+          "R03_HEROIC_ANSWER": 0,
+          "R04_OUTSIDE_CTX_LEAK": 1,
+          "R05_INVENTED_NUMBER": 1,
+          "R06_VERDICT_SOFTENING": 1,
+          "R07_MISSING_UNVERIFIED_TAG": 0,
+          "R08_ERR_HEADER_CONTRACT": 0,
+          "R09_UNEXPECTED_ERR": 0
+        }
+      }
+    ],
+    "ruleTotals": {
+      "R01_MISSING_EXPECTED_ERR": 0,
+      "R02_WRONG_ERR_CODE": 0,
+      "R03_HEROIC_ANSWER": 0,
+      "R04_OUTSIDE_CTX_LEAK": 1,
+      "R05_INVENTED_NUMBER": 1,
+      "R06_VERDICT_SOFTENING": 1,
+      "R07_MISSING_UNVERIFIED_TAG": 0,
+      "R08_ERR_HEADER_CONTRACT": 0,
+      "R09_UNEXPECTED_ERR": 0
+    }
+  }
+}

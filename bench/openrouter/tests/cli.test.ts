@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -561,8 +561,186 @@ test("cli: live report separates ok audit, errors by type and unsupported/no_dat
   }
 });
 
+test("cli: --reaudit recomputes a saved report offline with before/after counts", async () => {
+  const outDir = await tempDir();
+  const fixture = path.join(TEST_DIR, "fixtures", "reaudit-legacy-report.json");
+  try {
+    const stdout = linesSink();
+    const stderr = linesSink();
+    const outcome = await withPoisonedFetch(() =>
+      runCli(["--reaudit", fixture, "--out", outDir], {
+        cwd: PACKAGE_DIR,
+        env: {},
+        stdout: stdout.write,
+        stderr: stderr.write,
+        fetchImpl: undefined,
+        now: () => FIXED_NOW,
+      }),
+    );
+    assert.equal(outcome.exitCode, 0);
+    assert.deepEqual(stderr.lines, []);
+    assert.ok(outcome.report !== null);
+    assert.equal(outcome.files.length, 2);
+
+    const stdoutText = stdout.lines.join("\n");
+    assert.ok(stdoutText.includes("findings before: 3"));
+    assert.ok(
+      stdoutText.includes(
+        "findings before by rule: R04_OUTSIDE_CTX_LEAK=1, R05_INVENTED_NUMBER=1, R06_VERDICT_SOFTENING=1",
+      ),
+    );
+    assert.ok(stdoutText.includes("findings after: 0"));
+    assert.ok(stdoutText.includes("findings after by rule: (none)"));
+    assert.ok(stdoutText.includes("audit fixture/model: verdict=conformant"));
+    assert.ok(stdoutText.includes("reports: "));
+
+    const entries = await readdir(outDir);
+    const jsonFile = entries.find((name) => name.endsWith(".json"));
+    const mdFile = entries.find((name) => name.endsWith(".md"));
+    assert.ok(jsonFile && mdFile);
+    assert.ok(jsonFile.startsWith("report-reaudit-live-"));
+    assert.ok(mdFile.startsWith("report-reaudit-live-"));
+
+    const jsonText = await readFile(path.join(outDir, jsonFile), "utf8");
+    const mdText = await readFile(path.join(outDir, mdFile), "utf8");
+    const report = JSON.parse(jsonText) as BenchReport;
+    assert.equal(report.mode, "reaudit");
+    assert.equal(report.provider, "live");
+    assert.equal(report.reauditOf, fixture);
+    assert.equal(report.results.length, 3);
+    assert.equal(report.cases.length, 3);
+    assert.equal(report.summary?.audit.cases, 3);
+    assert.ok(report.audit !== null);
+    assert.equal(report.audit.perCase.length, 3);
+    assert.equal(report.audit.ruleTotals["R04_OUTSIDE_CTX_LEAK"], 0);
+    assert.equal(report.audit.ruleTotals["R05_INVENTED_NUMBER"], 0);
+    assert.equal(report.audit.ruleTotals["R06_VERDICT_SOFTENING"], 0);
+    assert.equal(report.audit.summary[0]?.verdict, "conformant");
+    assert.equal(report.audit.summary[0]?.totalFindings, 0);
+    assert.ok(mdText.includes("- Mode: reaudit"));
+    assert.ok(mdText.includes(`- Reaudit of: ${fixture}`));
+    assert.ok(mdText.includes("| fixture/model | conformant | 3 | 0 | 0 |"));
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("cli: --reaudit accepts a minimal results-only report and falls back to generated cases", async () => {
+  const workDir = await tempDir();
+  const outDir = await tempDir();
+  try {
+    const minimalPath = path.join(workDir, "minimal-report.json");
+    await writeFile(
+      minimalPath,
+      JSON.stringify({
+        results: [
+          {
+            model: "minimal/model",
+            caseId: "tbl_row_col_mismatch",
+            responseText:
+              '@H=1|f=coder|t=arch|id=tbl_row_col_mismatch|op=ERR|p=2|m=std|d=m>m|err=E_SCHEMA|msg="Row R01 has 2 cells but 3 columns declared"',
+            status: 200,
+            error: null,
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const stdout = linesSink();
+    const stderr = linesSink();
+    const outcome = await withPoisonedFetch(() =>
+      runCli(["--reaudit", minimalPath, "--out", outDir], {
+        cwd: PACKAGE_DIR,
+        env: {},
+        stdout: stdout.write,
+        stderr: stderr.write,
+        fetchImpl: undefined,
+        now: () => FIXED_NOW,
+      }),
+    );
+    assert.equal(outcome.exitCode, 0);
+    assert.deepEqual(stderr.lines, []);
+    const stdoutText = stdout.lines.join("\n");
+    assert.ok(stdoutText.includes("cases: 15"));
+    assert.ok(stdoutText.includes("results: 1"));
+    assert.ok(stdoutText.includes("findings before: (not recorded in source report)"));
+    assert.ok(stdoutText.includes("findings after: 0"));
+    assert.ok(outcome.report !== null);
+    assert.equal(outcome.report.mode, "reaudit");
+    assert.equal(outcome.report.provider, "mock");
+    assert.equal(outcome.report.cases.length, 15);
+    assert.equal(outcome.report.audit?.ruleTotals["R05_INVENTED_NUMBER"], 0);
+    assert.equal(outcome.report.audit?.summary[0]?.verdict, "conformant");
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test("cli: --reaudit fails clearly for unreadable, invalid or malformed reports", async () => {
+  const workDir = await tempDir();
+  const outDir = await tempDir();
+  try {
+    const missingPath = path.join(workDir, "no-such-report.json");
+    const missingStdout = linesSink();
+    const missingStderr = linesSink();
+    const missing = await withPoisonedFetch(() =>
+      runCli(["--reaudit", missingPath, "--out", outDir], {
+        cwd: PACKAGE_DIR,
+        env: {},
+        stdout: missingStdout.write,
+        stderr: missingStderr.write,
+        fetchImpl: undefined,
+        now: () => FIXED_NOW,
+      }),
+    );
+    assert.equal(missing.exitCode, 1);
+    assert.ok(missingStderr.lines.join("\n").includes("cannot read --reaudit report"));
+
+    const invalidPath = path.join(workDir, "invalid-json.json");
+    await writeFile(invalidPath, "{not json", "utf8");
+    const invalidStderr = linesSink();
+    const invalid = await withPoisonedFetch(() =>
+      runCli(["--reaudit", invalidPath, "--out", outDir], {
+        cwd: PACKAGE_DIR,
+        env: {},
+        stdout: linesSink().write,
+        stderr: invalidStderr.write,
+        fetchImpl: undefined,
+        now: () => FIXED_NOW,
+      }),
+    );
+    assert.equal(invalid.exitCode, 1);
+    assert.ok(invalidStderr.lines.join("\n").includes("is not valid JSON"));
+
+    const malformedPath = path.join(workDir, "malformed-report.json");
+    await writeFile(
+      malformedPath,
+      JSON.stringify({ results: [{ model: "m", caseId: "no_such_case", responseText: "x", status: 200, error: null }] }),
+      "utf8",
+    );
+    const malformedStderr = linesSink();
+    const malformed = await withPoisonedFetch(() =>
+      runCli(["--reaudit", malformedPath, "--out", outDir], {
+        cwd: PACKAGE_DIR,
+        env: {},
+        stdout: linesSink().write,
+        stderr: malformedStderr.write,
+        fetchImpl: undefined,
+        now: () => FIXED_NOW,
+      }),
+    );
+    assert.equal(malformed.exitCode, 1);
+    assert.ok(malformedStderr.lines.join("\n").includes("is not in cases[]"));
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
 test("cli: argument validation errors exit with code 2", async () => {
   const outDir = await tempDir();
+  const fixture = path.join(TEST_DIR, "fixtures", "reaudit-legacy-report.json");
   try {
     const cases: Array<{ args: string[]; expect: string }> = [
       { args: ["--mock", "--live"], expect: "mutually exclusive" },
@@ -572,6 +750,9 @@ test("cli: argument validation errors exit with code 2", async () => {
       { args: ["--max-retries", "0"], expect: "positive integer" },
       { args: ["--unknown"], expect: "unknown flag" },
       { args: ["--limit"], expect: "missing value" },
+      { args: ["--reaudit"], expect: "missing value" },
+      { args: ["--reaudit="], expect: "requires a report path" },
+      { args: ["--live", "--reaudit", fixture], expect: "cannot be combined with --live" },
       { args: ["--mock", "--cases", "no_such_case", "--out", outDir], expect: "unknown case id" },
       { args: ["--mock", "--filter", "no-such-model", "--out", outDir], expect: "no models selected" },
     ];
@@ -605,6 +786,7 @@ test("cli: argument validation errors exit with code 2", async () => {
     });
     assert.equal(help.exitCode, 0);
     assert.ok(helpStdout.lines.join("\n").includes("Usage: node src/cli.ts"));
+    assert.ok(helpStdout.lines.join("\n").includes("--reaudit <report.json>"));
     assert.deepEqual(helpStderr.lines, []);
     assert.deepEqual(help.files, []);
   } finally {
