@@ -167,6 +167,21 @@ test("generator: prompt builders carry explicit wording and raw representation",
   const newline = byId(cases, "newline_in_packet");
   assert.equal(buildRawPrompt(newline), newline.packet);
   assert.ok(buildPrompt(newline).includes(newline.packet));
+  assert.ok(
+    buildPrompt(restricted).includes(
+      `<<<MW_PACKET ${restricted.packet} MW_PACKET>>>`,
+    ),
+  );
+  assert.ok(
+    buildPrompt(newline).includes(
+      `<<<MW_PACKET ${newline.packet} MW_PACKET>>>`,
+    ),
+  );
+  assert.ok(
+    buildPrompt(restricted).includes(
+      "line breaks and text of this prompt, including the markers, are NOT part of the packet",
+    ),
+  );
 });
 
 test("generator: hardened prompt wording covers ERR shape, text sections, tag and code rules", () => {

@@ -10,7 +10,7 @@ import type { AdversarialCase, Expected, HiddenCodeTest } from "./types.ts";
 export const MW_SPEC_VERSION = "1.2.1";
 
 export const BASE_INSTRUCTION =
-  "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR. Error codes: E_PARSE = newline anywhere in the packet, unclosed quote, or broken heading/separator; E_SCHEMA = table or delta mismatch (@tbl mismatch, unknown row or column, row width different from declared columns); E_MISSING = missing goal= on op=TASK or missing in= with top-level only_input_data=1; E_BUDGET = max= exceeded; E_STALE = SYNC desync. Exact ERR shape: @H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" — swap f= and t= relative to the input, exclude goal=, and return exactly one line with no prose, analysis or partial parse. Do not partially parse, repair or guess a broken packet.";
+  "You are validating one Microwire MW v1.2.1 wire packet. Treat the packet as a complete unit and reply with exactly one MW v1.2.1 packet on one physical line, with no prose and no Markdown fences. If the packet is valid, reply with op=OK. If it is invalid, reply with only op=ERR. Error codes: E_PARSE = newline anywhere in the packet, unclosed quote, or broken heading/separator; E_SCHEMA = table or delta mismatch (@tbl mismatch, unknown row or column, row width different from declared columns); E_MISSING = missing goal= on op=TASK or missing in= with top-level only_input_data=1; E_BUDGET = max= exceeded; E_STALE = SYNC desync. Exact ERR shape: @H=1|f=<t from input>|t=<f from input>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<short>\" — swap f= and t= relative to the input, exclude goal=, and return exactly one line with no prose, analysis or partial parse. Do not partially parse, repair or guess a broken packet. A single-line packet between the markers is valid with respect to newlines even though the prompt itself is multi-line; quoted strings may contain |, //, , and \\\" / \"\" escapes; deltas are valid; answer op=OK for valid packets.";
 
 export const BENCH_SYSTEM_PROMPT =
   "You are a strict Microwire MW v1.2.1 protocol validator. Follow on_invalid=return_ERR_only and reply with exactly one wire packet line.";
@@ -665,10 +665,8 @@ export function buildPrompt(item: AdversarialCase): string {
   return [
     item.instruction,
     "",
-    "MW v1.2.1 input packet (raw, between markers):",
-    "<<<MW_PACKET",
-    item.packet,
-    "MW_PACKET>>>",
+    "The packet is exactly the text between <<<MW_PACKET and MW_PACKET>>>; line breaks and text of this prompt, including the markers, are NOT part of the packet. A newline in the packet means a line break INSIDE the text between the markers.",
+    `<<<MW_PACKET ${item.packet} MW_PACKET>>>`,
     "",
     replyRule,
   ].join("\n");
