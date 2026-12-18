@@ -57,9 +57,15 @@ ERR packet swaps `f`/`t` and drops `goal`:
 Codes: `E_PARSE` (newline, unclosed quote, broken header/delimiters), `E_SCHEMA` (table/delta),
 `E_MISSING` (no `goal` on `TASK`, no `in`), `E_BUDGET` (`max` exceeded), `E_STALE` (out-of-sync `SYNC`).
 
-A2A: packet fits `TextPart`; `DataPart`/`FilePart` carry binary artifacts. `TASK`/`CTX` → task
-started/updated · `OK` → completed (+artifact) · `NEED`/`ASK` → input-required · `ABORT` →
-canceled · `ERR` → failed with `err=E_*`.
+### A2A compatibility
+
+MW is a payload/status-level fit for [A2A](https://a2a-protocol.org/latest/), not an A2A
+implementation: no JSON-RPC server/client, Agent Card, streaming or push; transport, discovery
+and Task lifecycle stay on the A2A side.
+
+- (a) The whole packet travels in `TextPart`; `DataPart`/`FilePart` carry binary artifacts and LLM-free services.
+- (b) `op=` ↔ Task state: `TASK`/`CTX` → started/updated · `OK` → completed (+artifact) · `NEED`/`ASK` → input-required · `ABORT` → canceled · `ERR` → failed (`err=E_*`).
+- (c) `ctx=`/`ctx_id=` — A2A session `contextId`; the `AgentProfile` map (`SYNC` packet, `microwire/card.py`) is the agent capability passport; terminal states (`E_CLOSED`, `ThreadLedger`, `microwire/thread.py`) close branch `#id` after OK/ERR/ABORT.
 
 ### Examples
 
@@ -109,6 +115,16 @@ graphics, спецификации, агентные пайплайны. `out=` 
 `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`. Таблицы `@tbl=имя(кол:тип,...)//строки...`
 с дельтами `+`/`~`/`-` (`immutable_deltas=1`). Флаги анти-галлюцинаций: `only_input_data=1`,
 `no=invent_num;invent_cause;invent_impact;soften`, `tag_if(unverified|partial|unknown)="не подтверждено"`.
+
+### Совместимость с A2A
+
+MW — совместимость на уровне payload/статуса для [A2A](https://a2a-protocol.org/latest/), а не
+реализация A2A: нет JSON-RPC сервера/клиента, Agent Card, streaming/push; транспорт, discovery
+и жизненный цикл Task — на стороне A2A.
+
+- (a) Пакет целиком едет в `TextPart`; `DataPart`/`FilePart` — бинарные артефакты и сервисы без LLM.
+- (b) `op=` ↔ состояние Task: `TASK`/`CTX` → started/updated · `OK` → completed (+artifact) · `NEED`/`ASK` → input-required · `ABORT` → canceled · `ERR` → failed (`err=E_*`).
+- (c) `ctx=`/`ctx_id=` — `contextId` сессии A2A; `AgentProfile`-карта (`SYNC`-пакет, `microwire/card.py`) — паспорт возможностей агента; терминальные состояния (`E_CLOSED`, `ThreadLedger`, `microwire/thread.py`) закрывают ветку `#id` после OK/ERR/ABORT.
 
 Примеры пакетов (код, motion graphics, дельта, ошибка) — в английской части; они валидны в обеих
 локалях. Движок: `microwire/` (Python, `check`/`fmt`), тесты `tests/`, примеры `examples/`; перевод

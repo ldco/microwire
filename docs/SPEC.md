@@ -110,8 +110,15 @@
 
 ## 6. Совместимость с A2A
 
+MW не реализует A2A-транспорт (JSON-RPC, Agent Card, streaming/push); совместимость — на уровне
+упаковки в `TextPart` и маппинга `op=` на состояния Task ([A2A](https://a2a-protocol.org/latest/)).
+
 * Строка MW передаётся целиком в `TextPart` сообщения A2A.
 * `DataPart` / `FilePart` используются опционально для бинарных артефактов или сервисов без LLM.
+* `ctx=` / `ctx_id=` — `contextId` сессии A2A.
+* `AgentProfile`-карта (`SYNC`-пакет, `microwire/card.py`) — паспорт возможностей агента.
+* Терминальные состояния закрывают ветку `#id` после `OK`/`ERR`/`ABORT`: `E_CLOSED` (`ThreadLedger`, `microwire/thread.py`).
+* Предупреждения ссылок: `W_INLINE` / `W_REF`.
 
 | MW `op=` | Статус / действие A2A |
 | --- | --- |
