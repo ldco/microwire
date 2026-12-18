@@ -86,6 +86,8 @@ export interface ParsedCliArgs {
   readonly maxRetries: number;
   readonly exclude: readonly string[];
   readonly reasoning: "off" | "default";
+  readonly promptMode: "framed" | "raw";
+  readonly systemPrompt: string | null;
   readonly runsPerCase: number;
   readonly gate: boolean;
   readonly gateConfig: string | null;
@@ -156,6 +158,13 @@ export function helpText(): string {
     "                          Live requests only: \"off\" sends reasoning.enabled=false",
     "                          so reasoning models spend max_tokens on content",
     "                          (default: default).",
+    "  --prompt <raw|framed>   Prompt mode: framed sends the instruction plus the",
+    "                          packet with a per-suite system prompt; raw sends only",
+    "                          the packet text and omits the system message by",
+    "                          default (default: framed).",
+    "  --system <text>         Override the system prompt for every case.",
+    "                          With --prompt raw and no --system, no system",
+    "                          message is sent.",
     "  --runs-per-case <n>     Repeat every (model, case) n times (default: 1).",
     "                          Results carry runIndex 1..n; plannedRequests = models x cases x n.",
     "  --out <dir>             Report directory for run/reaudit output (default: bench/openrouter/reports).",
@@ -218,6 +227,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let maxRetries = 5;
   const exclude: string[] = [];
   let reasoning: "off" | "default" = "default";
+  let promptMode: "framed" | "raw" = "framed";
+  let systemPrompt: string | null = null;
   let runsPerCase = 1;
   let gate = false;
   let gateConfig: string | null = null;
@@ -320,6 +331,17 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         reasoning = mode;
         break;
       }
+      case "--prompt": {
+        const mode = value();
+        if (mode !== "framed" && mode !== "raw") {
+          failUsage(`--prompt must be "framed" or "raw", got "${mode}"`);
+        }
+        promptMode = mode;
+        break;
+      }
+      case "--system":
+        systemPrompt = value();
+        break;
       case "--runs-per-case":
         runsPerCase = parsePositiveInt(value(), "--runs-per-case");
         break;
@@ -372,6 +394,8 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     maxRetries,
     exclude,
     reasoning,
+    promptMode,
+    systemPrompt,
     runsPerCase,
     gate,
     gateConfig,
@@ -424,6 +448,7 @@ function buildConfig(args: ParsedCliArgs): BenchConfig {
     freeRpm: args.freeRpm,
     maxRetries: args.maxRetries,
     exclude: dedupe(args.exclude),
+    promptMode: args.promptMode,
     runsPerCase: args.runsPerCase,
   };
 }
@@ -569,6 +594,7 @@ function defaultReauditConfig(): BenchConfig {
     freeRpm: 20,
     maxRetries: 5,
     exclude: [],
+    promptMode: "framed",
     runsPerCase: 1,
   };
 }
@@ -592,6 +618,13 @@ function validateConfig(value: unknown, sourcePath: string): BenchConfig {
     !isStringArray(value.exclude)
   ) {
     failReport(sourcePath, "config is missing required fields");
+  }
+  let promptMode: "framed" | "raw" = "framed";
+  if (value.promptMode !== undefined) {
+    if (value.promptMode !== "framed" && value.promptMode !== "raw") {
+      failReport(sourcePath, 'config.promptMode must be "framed" or "raw"');
+    }
+    promptMode = value.promptMode;
   }
   let runsPerCase = 1;
   if (value.runsPerCase !== undefined) {
@@ -617,6 +650,7 @@ function validateConfig(value: unknown, sourcePath: string): BenchConfig {
     freeRpm: value.freeRpm,
     maxRetries: value.maxRetries,
     exclude: value.exclude,
+    promptMode,
     runsPerCase,
   };
 }
@@ -945,6 +979,7 @@ async function runReaudit(
 
   io.stdout(`reaudit: ${sourcePath}`);
   io.stdout(`provider: ${report.provider}`);
+  io.stdout(`prompt_mode: ${report.config.promptMode ?? "framed"}`);
   io.stdout(`cases: ${report.cases.length}`);
   io.stdout(`results: ${report.results.length}`);
   io.stdout(`audited cases: ${audit.perCase.length}`);
@@ -1116,6 +1151,7 @@ export async function runCli(
     if (args.dryRun) {
       io.stdout("dry-run: no network requests will be made");
       io.stdout(`provider: ${providerKind}`);
+      io.stdout(`prompt_mode: ${args.promptMode}`);
       io.stdout(`model list source: ${modelListSource}`);
       io.stdout(
         `models (${plan.models.length}): ${plan.models.length === 0 ? "(resolved from live model list at runtime)" : plan.models.join(", ")}`,
@@ -1164,6 +1200,12 @@ export async function runCli(
       );
     }
 
+    const systemPrompt =
+      args.systemPrompt !== null
+        ? args.systemPrompt
+        : args.promptMode === "raw"
+          ? ""
+          : undefined;
     const results: RunResult[] = await runMatrix({
       provider,
       models,
@@ -1172,6 +1214,8 @@ export async function runCli(
       timeoutMs: args.timeoutMs,
       maxTokens: args.maxTokens,
       temperature: args.temperature,
+      promptMode: args.promptMode,
+      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       runsPerCase: args.runsPerCase,
     });
     const audit = auditResults(results, selectedCases);
@@ -1191,6 +1235,7 @@ export async function runCli(
     const files = [...(await writeReportFiles(outDir, report))];
 
     io.stdout(`provider: ${providerKind}`);
+    io.stdout(`prompt_mode: ${args.promptMode}`);
     io.stdout(`models: ${plan.models.join(", ")}`);
     if (plan.skipped.length > 0) {
       io.stdout(

@@ -19,6 +19,8 @@ export interface BenchConfig {
   readonly freeRpm: number;
   readonly maxRetries: number;
   readonly exclude: readonly string[];
+  /** Prompt mode; optional for legacy reports (default "framed"). */
+  readonly promptMode?: "framed" | "raw";
   /** Repetitions per (model, case); optional for legacy reports (default 1). */
   readonly runsPerCase?: number;
 }

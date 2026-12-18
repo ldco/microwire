@@ -15,7 +15,7 @@ import type {
   TokenUsage,
 } from "./types.ts";
 import { isSuccessfulResult } from "./types.ts";
-import { buildPrompt, systemPromptForCase } from "./generator.ts";
+import { buildPrompt, buildRawPrompt, systemPromptForCase } from "./generator.ts";
 import { requiredTagValue, salvageHeader } from "./packet.ts";
 
 export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
@@ -1046,12 +1046,16 @@ export function createLiveProvider(options: LiveProviderOptions): Provider {
     request: CompletionRequest,
     signal?: AbortSignal,
   ): Promise<CompletionResponse> => {
+    const messages =
+      request.systemPrompt === ""
+        ? [{ role: "user", content: request.prompt }]
+        : [
+            { role: "system", content: request.systemPrompt },
+            { role: "user", content: request.prompt },
+          ];
     const body = {
       model: request.model,
-      messages: [
-        { role: "system", content: request.systemPrompt },
-        { role: "user", content: request.prompt },
-      ],
+      messages,
       temperature: request.temperature,
       max_tokens: request.maxTokens,
       usage: { include: true },
@@ -1343,6 +1347,8 @@ export interface MatrixOptions {
   readonly maxTokens?: number;
   readonly temperature?: number;
   readonly systemPrompt?: string;
+  /** Prompt representation: framed (default) or raw packet-only. */
+  readonly promptMode?: "framed" | "raw";
   /** Repetitions per (model, case); default 1. */
   readonly runsPerCase?: number;
 }
@@ -1364,6 +1370,10 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
   const maxTokens = options.maxTokens ?? 400;
   const temperature = options.temperature ?? 0;
   const explicitSystemPrompt = options.systemPrompt;
+  const promptMode = options.promptMode ?? "framed";
+  if (promptMode !== "framed" && promptMode !== "raw") {
+    throw new Error('promptMode must be "framed" or "raw"');
+  }
 
   const tasks: MatrixTask[] = [];
   for (const model of options.models) {
@@ -1378,11 +1388,15 @@ export async function runMatrix(options: MatrixOptions): Promise<RunResult[]> {
     tasks,
     options.concurrency,
     async (task: MatrixTask): Promise<RunResult> => {
-      const prompt = buildPrompt(task.item);
+      const prompt =
+        promptMode === "raw" ? buildRawPrompt(task.item) : buildPrompt(task.item);
+      const systemPrompt =
+        explicitSystemPrompt ??
+        (promptMode === "raw" ? "" : systemPromptForCase(task.item));
       const request: CompletionRequest = {
         model: task.model.id,
         case: task.item,
-        systemPrompt: explicitSystemPrompt ?? systemPromptForCase(task.item),
+        systemPrompt,
         prompt,
         maxTokens,
         temperature,

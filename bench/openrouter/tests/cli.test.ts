@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "../src/cli.ts";
+import { buildPrompt, generateCases } from "../src/generator.ts";
 import { OPENROUTER_BASE_URL } from "../src/runner.ts";
 import type { BenchReport } from "../src/report.ts";
 
@@ -407,6 +408,125 @@ test("cli: live run with injected fetch uses env key without leaking it", async 
   }
 });
 
+test("cli: --prompt raw sends packet only and --system overrides system prompt", async () => {
+  const rawOut = await tempDir();
+  const systemOut = await tempDir();
+  try {
+    const offlineCredential = "offline-dummy-credential";
+    const requests: Array<{
+      messages?: Array<{ role: string; content: string }>;
+    }> = [];
+    const fakeFetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (url === `${OPENROUTER_BASE_URL}/models`) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "fake/model", name: "Fake Model" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      assert.equal(url, `${OPENROUTER_BASE_URL}/chat/completions`);
+      requests.push(JSON.parse(String(init?.body)) as (typeof requests)[number]);
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '@H=1|f=coder|t=arch|id=unclosed_quote|op=ERR|p=2|m=min|d=m>m|err=E_PARSE|msg="E_PARSE"',
+              },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const item = generateCases().find(
+      (entry) => entry.id === "unclosed_quote",
+    );
+    assert.ok(item);
+
+    const rawStdout = linesSink();
+    const rawStderr = linesSink();
+    const rawOutcome = await runCli(
+      [
+        "--live",
+        "--models",
+        "fake/model",
+        "--cases",
+        "unclosed_quote",
+        "--prompt",
+        "raw",
+        "--out",
+        rawOut,
+      ],
+      {
+        cwd: PACKAGE_DIR,
+        env: { OPENROUTER_API_KEY: offlineCredential },
+        stdout: rawStdout.write,
+        stderr: rawStderr.write,
+        fetchImpl: fakeFetch,
+        now: () => FIXED_NOW,
+      },
+    );
+    assert.equal(rawOutcome.exitCode, 0);
+    assert.deepEqual(rawStderr.lines, []);
+    assert.ok(rawOutcome.report !== null);
+    assert.equal(rawOutcome.report.config.promptMode, "raw");
+    assert.ok(rawStdout.lines.includes("prompt_mode: raw"));
+    assert.deepEqual(requests[0]?.messages, [
+      { role: "user", content: item.packet },
+    ]);
+
+    const systemStdout = linesSink();
+    const systemStderr = linesSink();
+    const systemOutcome = await runCli(
+      [
+        "--live",
+        "--models",
+        "fake/model",
+        "--cases",
+        "unclosed_quote",
+        "--system",
+        "CUSTOM SYSTEM",
+        "--out",
+        systemOut,
+      ],
+      {
+        cwd: PACKAGE_DIR,
+        env: { OPENROUTER_API_KEY: offlineCredential },
+        stdout: systemStdout.write,
+        stderr: systemStderr.write,
+        fetchImpl: fakeFetch,
+        now: () => FIXED_NOW,
+      },
+    );
+    assert.equal(systemOutcome.exitCode, 0);
+    assert.deepEqual(systemStderr.lines, []);
+    assert.ok(systemOutcome.report !== null);
+    assert.equal(systemOutcome.report.config.promptMode, "framed");
+    assert.ok(systemStdout.lines.includes("prompt_mode: framed"));
+    assert.deepEqual(requests[1]?.messages, [
+      { role: "system", content: "CUSTOM SYSTEM" },
+      { role: "user", content: buildPrompt(item) },
+    ]);
+  } finally {
+    await rm(rawOut, { recursive: true, force: true });
+    await rm(systemOut, { recursive: true, force: true });
+  }
+});
+
 test("cli: live report separates ok audit, errors by type and unsupported/no_data", async () => {
   const outDir = await tempDir();
   try {
@@ -748,6 +868,7 @@ test("cli: argument validation errors exit with code 2", async () => {
       { args: ["--concurrency", "x"], expect: "positive integer" },
       { args: ["--free-rpm", "0"], expect: "positive integer" },
       { args: ["--max-retries", "0"], expect: "positive integer" },
+      { args: ["--prompt", "bogus"], expect: "--prompt" },
       { args: ["--unknown"], expect: "unknown flag" },
       { args: ["--limit"], expect: "missing value" },
       { args: ["--reaudit"], expect: "missing value" },
@@ -785,8 +906,11 @@ test("cli: argument validation errors exit with code 2", async () => {
       now: () => FIXED_NOW,
     });
     assert.equal(help.exitCode, 0);
-    assert.ok(helpStdout.lines.join("\n").includes("Usage: node src/cli.ts"));
-    assert.ok(helpStdout.lines.join("\n").includes("--reaudit <report.json>"));
+    const helpText = helpStdout.lines.join("\n");
+    assert.ok(helpText.includes("Usage: node src/cli.ts"));
+    assert.ok(helpText.includes("--reaudit <report.json>"));
+    assert.ok(helpText.includes("--prompt <raw|framed>"));
+    assert.ok(helpText.includes("--system <text>"));
     assert.deepEqual(helpStderr.lines, []);
     assert.deepEqual(help.files, []);
   } finally {

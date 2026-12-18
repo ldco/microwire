@@ -13,7 +13,12 @@ import {
   selectModels,
   type Provider,
 } from "../src/runner.ts";
-import { generateCases } from "../src/generator.ts";
+import {
+  buildPrompt,
+  buildRawPrompt,
+  generateCases,
+  systemPromptForCase,
+} from "../src/generator.ts";
 import { auditResults } from "../src/auditor.ts";
 import type {
   AdversarialCase,
@@ -132,6 +137,93 @@ test("runner: mock provider is deterministic, offline and records records", asyn
       error: result.error,
     })),
   );
+});
+
+test("runner: promptMode raw sends packet only without system; framed keeps defaults", async () => {
+  const item = byId(generateCases(), "tbl_row_col_mismatch");
+  const captured: CompletionRequest[] = [];
+  const provider: Provider = {
+    kind: "mock",
+    listModels: async () => [],
+    complete: async (request): Promise<CompletionResponse> => {
+      captured.push(request);
+      return {
+        text: "x",
+        usage: null,
+        status: 200,
+        finishReason: "stop",
+        error: null,
+        errorKind: null,
+        attempts: 1,
+      };
+    },
+  };
+  const models: ModelInfo[] = [{ id: "m:x", name: "m:x" }];
+  const cases = [item];
+  await runMatrix({
+    provider,
+    models,
+    cases,
+    concurrency: 1,
+    timeoutMs: 1000,
+    promptMode: "raw",
+  });
+  await runMatrix({ provider, models, cases, concurrency: 1, timeoutMs: 1000 });
+  await runMatrix({
+    provider,
+    models,
+    cases,
+    concurrency: 1,
+    timeoutMs: 1000,
+    promptMode: "raw",
+    systemPrompt: "CUSTOM SYSTEM",
+  });
+  assert.equal(captured.length, 3);
+  assert.equal(captured[0]?.prompt, buildRawPrompt(item));
+  assert.equal(captured[0]?.prompt, item.packet);
+  assert.equal(captured[0]?.systemPrompt, "");
+  assert.equal(captured[1]?.prompt, buildPrompt(item));
+  assert.equal(captured[1]?.systemPrompt, systemPromptForCase(item));
+  assert.equal(captured[2]?.prompt, item.packet);
+  assert.equal(captured[2]?.systemPrompt, "CUSTOM SYSTEM");
+});
+
+test("runner: live provider omits system message when systemPrompt is empty", async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const fakeFetch = (async (
+    _input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+  const item = byId(generateCases(), "unclosed_quote");
+  const provider = createLiveProvider({
+    apiKey: "k",
+    fetchImpl: fakeFetch,
+    timeoutMs: 500,
+    maxAttempts: 1,
+  });
+  const base = {
+    model: "live/model",
+    case: item,
+    maxTokens: 400,
+    temperature: 0,
+  };
+  await provider.complete({ ...base, systemPrompt: "", prompt: item.packet });
+  await provider.complete({ ...base, systemPrompt: "SYS", prompt: "P" });
+  assert.deepEqual(bodies[0]?.["messages"], [
+    { role: "user", content: item.packet },
+  ]);
+  assert.deepEqual(bodies[1]?.["messages"], [
+    { role: "system", content: "SYS" },
+    { role: "user", content: "P" },
+  ]);
 });
 
 test("runner: mock profiles produce the expected deterministic findings", async () => {
