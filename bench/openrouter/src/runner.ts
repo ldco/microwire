@@ -414,6 +414,12 @@ export interface LiveProviderOptions {
    * i.e. one request start every 3000 ms). 0 disables pacing.
    */
   readonly freeRpm?: number;
+  /**
+   * Reasoning control for the chat completion request body. "off" sends
+   * `reasoning: { enabled: false }`; "default" (the default) omits the field
+   * and leaves the provider's reasoning behaviour untouched.
+   */
+  readonly reasoning?: "off" | "default";
 }
 
 function realSleep(ms: number): Promise<void> {
@@ -606,6 +612,7 @@ export function createLiveProvider(options: LiveProviderOptions): Provider {
   const sleep = options.sleep ?? realSleep;
   const now = options.now ?? (() => Date.now());
   const freeRpm = options.freeRpm ?? DEFAULT_FREE_RPM;
+  const reasoning = options.reasoning ?? "default";
 
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new Error("maxAttempts must be a positive integer");
@@ -717,6 +724,7 @@ export function createLiveProvider(options: LiveProviderOptions): Provider {
       temperature: request.temperature,
       max_tokens: request.maxTokens,
       usage: { include: true },
+      ...(reasoning === "off" ? { reasoning: { enabled: false } } : {}),
     };
     const isFreeModel = request.model.toLowerCase().includes(":free");
     let attempt = 0;

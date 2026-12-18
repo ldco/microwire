@@ -8,3 +8,5 @@ __pycache__/
 
 landing/
 bench/openrouter/reports/
+bench/openrouter/pnpm-lock.yaml
+bench/openrouter/tsconfig.tsbuildinfo

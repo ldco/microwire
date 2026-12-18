@@ -66,11 +66,23 @@ Usage: `node src/cli.ts [flags]`
 | `--free-rpm <n>` | Free-model request pace per minute, applied to ids containing `:free` (default 20). |
 | `--max-tokens <n>` | Completion `max_tokens` (default 400). |
 | `--temperature <num>` | Completion temperature (default 0). |
+| `--reasoning <off\|default>` | Live requests only: `off` sends `reasoning: { enabled: false }` in the `/chat/completions` body (default `default` omits it). |
 | `--out <dir>` | Report directory (default `bench/openrouter/reports`). |
 | `-h`, `--help` | Show help. |
 
 Exit codes: `0` success, `1` run error (e.g. missing `OPENROUTER_API_KEY` with
 `--live`), `2` usage/argument error.
+
+## Reasoning models and `--reasoning off`
+
+Reasoning models (e.g. `nemotron-3.5-lightning`) can spend the entire
+`max_tokens` budget on reasoning tokens and return an empty `content` with
+`finish_reason=length`, which classifies as `empty_response`. Pass
+`--reasoning off` on a live run to send `"reasoning": {"enabled": false}` in
+the `/chat/completions` request body: reasoning tokens drop to 0 and the
+content is returned. The default `--reasoning default` omits the field and
+leaves provider behaviour unchanged. The flag only affects the live provider;
+the mock provider never changes.
 
 ## Retry, pacing and error classification
 

@@ -386,3 +386,34 @@ test("runner: live provider parses injected fetch responses without network", as
     assert.ok(call.body.includes("MW v1.2.1"));
   }
 });
+
+test("runner: --reasoning off sends reasoning.enabled=false, default omits it", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    bodies.push(body);
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "@H=1|f=coder|t=arch|id=x|op=OK|p=2|m=std|d=m>m|sum=\"ok\"" }, finish_reason: "stop" }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+  const item = byId(generateCases(), "tbl_row_col_mismatch");
+  const request: CompletionRequest = {
+    model: "live/reasoner",
+    case: item,
+    systemPrompt: "sys",
+    prompt: "user",
+    maxTokens: 400,
+    temperature: 0,
+  };
+
+  const offProvider = createLiveProvider({ apiKey: "k", fetchImpl: fakeFetch, timeoutMs: 500, maxAttempts: 1, reasoning: "off" });
+  await offProvider.complete(request);
+  assert.deepEqual(bodies[0]?.["reasoning"], { enabled: false });
+
+  const defaultProvider = createLiveProvider({ apiKey: "k", fetchImpl: fakeFetch, timeoutMs: 500, maxAttempts: 1 });
+  await defaultProvider.complete(request);
+  assert.equal(Object.hasOwn(bodies[1] ?? {}, "reasoning"), false);
+});

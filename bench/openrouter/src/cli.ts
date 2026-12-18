@@ -63,6 +63,7 @@ export interface ParsedCliArgs {
   readonly freeRpm: number;
   readonly maxRetries: number;
   readonly exclude: readonly string[];
+  readonly reasoning: "off" | "default";
 }
 
 export interface CliOutcome {
@@ -122,6 +123,10 @@ export function helpText(): string {
     "                          ids containing \":free\" (default: 20).",
     "  --max-tokens <n>        Completion max_tokens (default: 400).",
     "  --temperature <num>     Completion temperature (default: 0).",
+    "  --reasoning <off|default>",
+    "                          Live requests only: \"off\" sends reasoning.enabled=false",
+    "                          so reasoning models spend max_tokens on content",
+    "                          (default: default).",
     "  --out <dir>             Report directory (default: bench/openrouter/reports).",
     "  -h, --help              Show this help.",
     "",
@@ -174,6 +179,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let freeRpm = 20;
   let maxRetries = 5;
   const exclude: string[] = [];
+  let reasoning: "off" | "default" = "default";
 
   let i = 0;
   while (i < argv.length) {
@@ -257,6 +263,14 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       case "--temperature":
         temperature = parseNonNegativeNumber(value(), "--temperature");
         break;
+      case "--reasoning": {
+        const mode = value();
+        if (mode !== "off" && mode !== "default") {
+          failUsage(`--reasoning must be "off" or "default", got "${mode}"`);
+        }
+        reasoning = mode;
+        break;
+      }
       case "--out":
         outDir = value();
         break;
@@ -286,6 +300,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     freeRpm,
     maxRetries,
     exclude,
+    reasoning,
   };
 }
 
@@ -466,6 +481,7 @@ export async function runCli(
         timeoutMs: args.timeoutMs,
         maxAttempts: args.maxRetries,
         freeRpm: args.freeRpm,
+        reasoning: args.reasoning,
         ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {}),
       });
       let catalog: ModelInfo[];
