@@ -4,58 +4,90 @@
 
 <h1 align="center">Microwire</h1>
 
-<p align="center"><b>MW v1.2.1</b> — a structured working language for LLMs.<br>
-Структурированный рабочий язык для LLM.</p>
+<p align="center"><b>MW v1.3.0</b> — a working language for LLMs.<br>
+Рабочий язык для LLM.</p>
 
 ---
 
 ## English
 
-Microwire is a flat single-line text protocol for three-way exchange: `h>m` (human → machine;
-transpiler input), `m>m` (agent → agent), and `m>h` (machine → human; answer rendered for a
-human) — code generation, motion graphics, specs, agent pipelines. It replaces ambiguous,
-emotional prose and heroic guessing with a strict contract: input, output shape, bans, error
-contract. Token economy follows from the format; it is not the point.
+Microwire is a flat single-line text language for LLM messages in three directions:
+`h>m` (human → machine), `m>m` (agent → agent), `m>h` (machine → human).
 
-Canon: [`docs/SPEC.md`](docs/SPEC.md) · MW v1.2.1, single standard, no profiles.
+**The packet is the prompt.** A model receives exactly one Microwire packet — no system
+prompt, no English wrapper, no explanatory instructions — reads it as code and executes it:
+`goal=` is the task, `out=` is the required output shape and language, `must=` and `no=` are
+the contract and the bans, `max=` is the response budget. A packet that breaks the rules is
+answered with `op=ERR` only: no partial parse, no heroic guessing.
 
-### Wire rules
+Canon: [`docs/SPEC.md`](docs/SPEC.md) · MW v1.3.0, version string in `VERSION` and
+`microwire/types.py`. Packets with `spec_ver=1.3.0` are current; `spec_ver=1.2.1` is still
+accepted.
 
-- **One line, no newlines** (`\n`, `\r\n`, `\r` → `E_PARSE`); no whitespace in syntax around
-  `|`, `=`, `;`, `,`, `//`.
-- **Delimiters:** `|` fields · `=` key=value · `;` items in `out`/`must`/`no` · `,` table cells ·
-  `//` table rows and deltas.
-- **Quotes:** `"..."` keep spaces; inside, both `\"` and `""` escape a quote; `|`, `,`, `//` do
-  not split the line.
-- **Failure:** `half_parse` and `heroic_guess` are forbidden; a bad packet returns only `op=ERR`.
+### Header
 
 ```text
 @H=1|f=<from>|t=<to>|id=<id>|op=<OP>|p=<1..3>|m=<min|std|safe>|d=<m>m|h>m|m>h>
 ```
 
-- `op` — `TASK CTX ABORT OK ERR NEED ASK SYNC`; `p` — priority, `3` is highest.
-- `m` — strictness: `min` strong model, `std` unknown/medium, `safe` weak (one task + explicit `must`/`no`).
-- `d` — direction: `m>m` agent–agent · `h>m` human → machine (transpiler input) · `m>h` machine → human (answer to human; packet carries response format in `out=` and tone in `read=`/`tone=` for `h>m`).
+- `op` — `TASK CTX ABORT OK ERR NEED ASK SYNC`
+- `p` — priority, `3` is highest
+- `m` — strictness: `min` strong model · `std` unknown/medium · `safe` weak model (one task plus
+  explicit `must`/`no`)
+- `d` — direction: `m>m` agent–agent · `h>m` human → machine · `m>h` machine → human
 
-Optional fields (only when needed): `spec_ver`, `in` (`@file:`/`@art:`/`@mem:`, required for data
-over 150–200 tokens), `goal` (mandatory for `TASK`), `out`, `must`, `no`, `max`, `sum`,
-`ctx`/`ctx_id`, `ttl`, `stop`.
+### Wire rules
 
-Anti-hallucination: `only_input_data=1`; `no=invent_num;invent_cause;invent_impact;soften`;
-`tag_if(unverified|partial|unknown)="не подтверждено"`; `on_invalid=return_ERR_only`;
-`quote_escape=backslash_and_double`; `immutable_deltas=1`.
+- **One line, no newlines**: `\n`, `\r\n`, `\r` in the packet → `E_PARSE`.
+- **No whitespace in syntax** around `|`, `=`, `;`, `,`, `//`.
+- **Quotes**: `"..."` keeps spaces; inside quotes both `\"` and `""` escape a quote, and `|`,
+  `,`, `//` do not split the packet.
+- **Failure**: a bad packet returns only `op=ERR` — no partial parse, no heroic guess.
 
-### Tables, deltas, errors
+### Fields (only when needed)
 
-`@tbl=<name>(<col>[:type],...)//<row1>//<row2>...` — types `str`, `num`, `bool`, `enum(A|B|C)`;
-cell count must equal column count (`E_SCHEMA`). After `SYNC`/`CTX` only deltas travel via `//`:
-`+R05,...` add row, `~R01.col=val` update cell, `-R04` delete row; unknown row/column →
-`E_SCHEMA`; input table is never mutated.
+`spec_ver` · `in` (`@file:`/`@art:`/`@mem:`; for data over 150–200 tokens a reference is
+recommended by the author; `in=` is required with top-level `only_input_data=1`, else
+`E_MISSING`) · `goal` (mandatory for `op=TASK`) · `out` · `must` · `no` · `max` · `sum` ·
+`ctx`/`ctx_id` · `ttl` · `stop` · `tone` · `lang` · `read`/`quote`/`sig` (only in `h>m`,
+otherwise `E_SCHEMA`).
 
-ERR packet swaps `f`/`t` and drops `goal`:
-`@H=1|f=<to>|t=<from>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg="<short line>"`.
-Codes: `E_PARSE` (newline, unclosed quote, broken header/delimiters), `E_SCHEMA` (table/delta),
-`E_MISSING` (no `goal` on `TASK`, no `in`), `E_BUDGET` (`max` exceeded), `E_STALE` (out-of-sync `SYNC`).
+- `tone=` — response tone directives, allowed in `h>m`, `m>m`, `m>h`: comma-separated list from
+  the closed vocabulary `calm`, `action_first`, `no_fluff`, `warm`, `hurry` (e.g.
+  `no_fluff,action_first`); an empty or unknown token → `E_SCHEMA`.
+- `lang=` — language of the human answer, allowed in `h>m`, `m>m`, `m>h`: ISO 639-1, exactly
+  two lowercase Latin letters (e.g. `ru`, `en`); otherwise `E_SCHEMA`.
+
+Strictness flags:
+
+- Anti-hallucination: `only_input_data=1` · `no=invent_num;invent_cause;invent_impact;soften` ·
+  `tag_if(unverified|partial|unknown)="не подтверждено"`.
+- Error and coding contract: `on_invalid=return_ERR_only` · `swap_from_to_on_err=1` ·
+  `quote_escape=backslash_and_double` · `immutable_deltas=1`.
+
+### Tables and deltas
+
+`@tbl=<name>(<col>[:type],...)//<row1>//<row2>...` — column types `str`, `num`, `bool`,
+`enum(A|B|C)`; a row must have exactly as many cells as the header has columns (`E_SCHEMA`).
+Once a table is synced (`SYNC`/`CTX`), only deltas travel via `//`: `+R05,...` adds a row,
+`~R01.col=val` updates a cell, `-R04` deletes a row; unknown row/column or wrong width →
+`E_SCHEMA`; the input table is never mutated.
+
+### Errors (`op=ERR`)
+
+```text
+@H=1|f=<to>|t=<from>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg="<short line>"
+```
+
+`f` and `t` are swapped relative to the input; `goal` is dropped.
+
+- `E_PARSE` — newline, unclosed quote, broken header or delimiters
+- `E_SCHEMA` — table/delta mismatch (column count, unknown row/column, bad `tone=`/`lang=`, field
+  used outside `h>m`)
+- `E_MISSING` — a mandatory field is absent (`goal` on `TASK`, `in` with top-level
+  `only_input_data=1`)
+- `E_BUDGET` — `max=` exceeded
+- `E_STALE` — out-of-sync `SYNC`
 
 ### A2A compatibility
 
@@ -63,22 +95,26 @@ MW is a payload/status-level fit for [A2A](https://a2a-protocol.org/latest/), no
 implementation: no JSON-RPC server/client, Agent Card, streaming or push; transport, discovery
 and Task lifecycle stay on the A2A side.
 
-- (a) The whole packet travels in `TextPart`; `DataPart`/`FilePart` carry binary artifacts and LLM-free services.
-- (b) `op=` ↔ Task state: `TASK`/`CTX` → started/updated · `OK` → completed (+artifact) · `NEED`/`ASK` → input-required · `ABORT` → canceled · `ERR` → failed (`err=E_*`).
-- (c) `ctx=`/`ctx_id=` — A2A session `contextId`; the `AgentProfile` map (`SYNC` packet, `microwire/card.py`) is the agent capability passport; terminal states (`E_CLOSED`, `ThreadLedger`, `microwire/thread.py`) close branch `#id` after OK/ERR/ABORT.
+- The whole packet travels in `TextPart`; `DataPart`/`FilePart` carry binary artifacts and
+  LLM-free services.
+- `op=` ↔ Task state: `TASK`/`CTX` → started/updated · `OK` → completed (+artifact) · `NEED`/`ASK`
+  → input-required · `ABORT` → canceled · `ERR` → failed (`err=E_*`).
+- `ctx=`/`ctx_id=` ↔ A2A `contextId`; the `AgentProfile` map (`SYNC` packet, `microwire/card.py`)
+  is the agent capability passport; `ThreadLedger` (`microwire/thread.py`) closes branch `#id`
+  after `OK`/`ERR`/`ABORT` (`E_CLOSED`).
 
 ### Examples
 
 Code task:
 
 ```text
-@H=1|f=arch|t=coder|id=mw_code_01|op=TASK|p=3|m=std|d=m>m|spec_ver=1.2.1|in=@file:src/auth/session.ts|goal=fix_refresh_token_exp_check|out=code_only:ts_module;no_md_prose_outside_code|must=strict_ts=1;only_input_data=1;on_invalid=return_ERR_only;tag_if(unverified|partial|unknown)="не подтверждено"|no=full_rewrite;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;explain_prose|max=1400t
+@H=1|f=arch|t=coder|id=mw_code_01|op=TASK|p=3|m=std|d=m>m|spec_ver=1.3.0|in=@file:src/auth/session.ts|goal=fix_refresh_token_exp_check|out=code_only:ts_module;no_md_prose_outside_code|must=strict_ts=1;only_input_data=1;on_invalid=return_ERR_only;tag_if(unverified|partial|unknown)="не подтверждено"|no=full_rewrite;half_parse;heroic_guess;invent_num;invent_cause;invent_impact;soften;todos;explain_prose|max=1400t
 ```
 
-Motion graphics task:
+Table task:
 
 ```text
-@H=1|f=arch|t=motion|id=mw_motion_01|op=TASK|p=2|m=std|d=m>m|spec_ver=1.2.1|in=@art:brand_tokens_v3|goal=animate_logo_lockup_1080x1920_3s|out=keyframes_json;no_md_prose_outside_code|must=fps=30;only_input_data=1;on_invalid=return_ERR_only|no=invent_num;invent_cause;invent_impact;soften;external_assets;heroic_guess|max=1200t|@tbl=scenes(id,t_start,t_end,ease,note)//S01,0,0.8,"cubic-bezier(.2,.7,.2,1)","logo fades in"//S02,0.8,3.0,linear,"wordmark holds"
+@H=1|f=arch|t=motion|id=mw_motion_01|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|in=@art:brand_tokens_v3|goal=animate_logo_lockup_1080x1920_3s|out=keyframes_json;no_md_prose_outside_code|must=fps=30;only_input_data=1;on_invalid=return_ERR_only|no=invent_num;invent_cause;invent_impact;soften;external_assets;heroic_guess|max=1200t|@tbl=scenes(id,t_start,t_end,ease,note)//S01,0,0.8,"cubic-bezier(.2,.7,.2,1)","logo fades in"//S02,0.8,3.0,linear,"wordmark holds"
 ```
 
 Delta reply:
@@ -93,42 +129,65 @@ Error reply:
 @H=1|f=coder|t=arch|id=mw_code_01|op=ERR|p=3|m=min|d=m>m|err=E_SCHEMA|msg="row R03 has 2 cells, 3 columns declared"
 ```
 
+Human input (`h>m`):
+
+```text
+@H=1|f=u|t=hermes|id=t88|op=TASK|p=2|m=std|d=h>m|sig=warm|quote="о, молодец, то что надо, спассибо"|goal="confirm result matches expectation"|tone=warm|lang=ru|out="ack 1line"
+```
+
 ### Repository
 
-- [`docs/SPEC.md`](docs/SPEC.md) — canon MW v1.2.1; [`docs/SPEC-v1.7-old.md`](docs/SPEC-v1.7-old.md) — superseded line; `docs/archive/` — old drafts; `docs/BENCH.md` — token measurements.
-- `microwire/` — Python engine; `tests/` — unittest suite; `examples/` — sample packets.
-- Status: port of the engine from the previous multiline format to MW v1.2.1 is in progress
-  (current `check` returns `W_FALLBACK` on v1.2.1 packets).
+- [`docs/SPEC.md`](docs/SPEC.md) — canon (MW v1.3.0). Also `docs/TZ-engine.md`,
+  `docs/TZ-transpiler.md`, `docs/ROADMAP.md`, `docs/BENCH.md`; `docs/SPEC-v1.7-old.md` and
+  `docs/archive/` — superseded material.
+- `microwire/` — Python engine (stdlib only): `parser`, `types`, `serializer`, `policy`,
+  `refs`, `transpile`, `humanize`, `card`, `thread`, `harness`, `cli`.
+  `python3 -m unittest discover -s tests`; `python3 -m microwire check examples/*.mw`.
+- `examples/` — sample packets (`TASK`, `OK`, `ERR`, `ASK`, `NEED`, `CTX`, `SYNC`, `ABORT`,
+  `TASK_H2M`).
+- `bench/openrouter/` — standalone zero-dependency Node 26 harness: runs packets against
+  OpenRouter (or the offline mock), audits replies by rule ids, and builds the MW v1.3.0
+  release gate (`gates.v130.json`, `--gate`, `--runs-per-case >= 2`). Comprehension is measured
+  on the raw packet only: `--prompt raw` sends the packet text alone, with no system message and
+  no wrapper.
+- `tools/bench_tokens.py` — token measurements.
+
+### Status
+
+MW v1.3.0 is in release preparation: the release gate is defined in
+`bench/openrouter/gates.v130.json` and stays red until the thresholds are met on raw packets.
 
 ---
 
 ## Русский
 
-Microwire — плоский однострочный протокол для обмена в трёх направлениях: `h>m` (человек → машина, вход транспилятора), `m>m` (агент–агент) и `m>h` (машина → человек, ответ человеку): генерация кода, motion
-graphics, спецификации, агентные пайплайны. `out=` задаёт формат, язык и структуру выхода; пакеты `h>m` несут human-поля `read=`/`tone=` (реакция `read` и директивы тона). Заменяет размытую прозу и «героические догадки»
-жёстким контрактом (вход, формат выхода, запреты, контракт ошибки); экономия токенов — следствие,
-не цель. Канон: [`docs/SPEC.md`](docs/SPEC.md) (MW v1.2.1, единый стандарт).
+Microwire — плоский однострочный текстовый язык для сообщений LLM в трёх направлениях:
+`h>m` (человек → машина), `m>m` (агент → агент), `m>h` (машина → человек).
 
-Синтаксис и поля — как выше: одна строка без переносов; разделители `| = ; , //`; кавычки `"..."`
-с экранированием `\"` и `""` (разделители внутри кавычек не режут строку); `half_parse` и
-`heroic_guess` запрещены, невалидный пакет возвращает только `op=ERR` с обменом `f`/`t` и кодами
-`E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`. Таблицы `@tbl=имя(кол:тип,...)//строки...`
-с дельтами `+`/`~`/`-` (`immutable_deltas=1`). Флаги анти-галлюцинаций: `only_input_data=1`,
-`no=invent_num;invent_cause;invent_impact;soften`, `tag_if(unverified|partial|unknown)="не подтверждено"`.
+**Пакет — это и есть промпт.** Модель получает ровно один пакет Microwire — без системного
+промпта, без английской обёртки, без пояснительных инструкций — читает его как код и
+исполняет: `goal=` — задача, `out=` — требуемый формат и язык ответа, `must=` и `no=` —
+контракт и запреты, `max=` — бюджет ответа. Нарушенный пакет отклоняется: возвращается только
+`op=ERR`, без частичного разбора и «героических догадок».
 
-### Совместимость с A2A
+Канон: [`docs/SPEC.md`](docs/SPEC.md) · MW v1.3.0 (строка версии — в `VERSION` и
+`microwire/types.py`); `spec_ver=1.3.0` — текущий, `spec_ver=1.2.1` ещё принимается.
 
-MW — совместимость на уровне payload/статуса для [A2A](https://a2a-protocol.org/latest/), а не
-реализация A2A: нет JSON-RPC сервера/клиента, Agent Card, streaming/push; транспорт, discovery
-и жизненный цикл Task — на стороне A2A.
+Заголовок, синтаксис, поля, таблицы, дельты и коды ошибок — как в английской части: одна
+строка без переносов; разделители `| = ; , //`; кавычки `"..."` с экранированием `\"` и `""`
+(разделители внутри кавычек не режут пакет); `tone=` и `lang=` разрешены в `h>m`, `m>m`, `m>h`
+(`tone=` — из закрытого словаря `calm`, `action_first`, `no_fluff`, `warm`, `hurry`; `lang=` —
+ISO 639-1, две строчные латинские буквы); `read=`/`quote=`/`sig=` — только в `h>m`.
+Коды ошибок: `E_PARSE`, `E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`.
 
-- (a) Пакет целиком едет в `TextPart`; `DataPart`/`FilePart` — бинарные артефакты и сервисы без LLM.
-- (b) `op=` ↔ состояние Task: `TASK`/`CTX` → started/updated · `OK` → completed (+artifact) · `NEED`/`ASK` → input-required · `ABORT` → canceled · `ERR` → failed (`err=E_*`).
-- (c) `ctx=`/`ctx_id=` — `contextId` сессии A2A; `AgentProfile`-карта (`SYNC`-пакет, `microwire/card.py`) — паспорт возможностей агента; терминальные состояния (`E_CLOSED`, `ThreadLedger`, `microwire/thread.py`) закрывают ветку `#id` после OK/ERR/ABORT.
+Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не
+реализация транспорта: пакет едет в `TextPart`, `op=` маппится на состояние Task, `ctx=`/
+`ctx_id=` — на `contextId`; JSON-RPC, Agent Card, streaming/push отсутствуют.
 
-Примеры пакетов (код, motion graphics, дельта, ошибка) — в английской части; они валидны в обеих
-локалях. Движок: `microwire/` (Python, `check`/`fmt`), тесты `tests/`, примеры `examples/`; перевод
-движка на MW v1.2.1 в работе. Старый формат — `docs/SPEC-v1.7-old.md`, черновики — `docs/archive/`.
+Состав репозитория — как в английской части; движок `microwire/` (Python, stdlib), тесты
+`tests/`, примеры `examples/`, бенч и гейт v1.3.0 — `bench/openrouter/`. Статус: MW v1.3.0
+готовится к релизу — гейт `bench/openrouter/gates.v130.json` красный, пока пороги не взяты на
+сыром пакете.
 
 ## License / Лицензия
 
