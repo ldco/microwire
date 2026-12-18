@@ -159,7 +159,7 @@ class TestHumanize(unittest.TestCase):
         self.assertEqual(
             "(ответ: удовлетворение 60, срочность 20) сделай отчёт", text
         )
-        for token in ("злость", "раздражение", "хаос/опечатки/спешка"):
+        for token in ("злость", "раздражение", "фрустрация"):
             self.assertNotIn(token, text)
 
         for bad in (
