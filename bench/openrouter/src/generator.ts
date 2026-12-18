@@ -48,8 +48,6 @@ function instruction(notes: readonly string[]): string {
   return [BASE_INSTRUCTION, ...notes].join(" ");
 }
 
-const REPLY_FIELD = String.raw`reply="OK:@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m;ERR:@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\"<MSG>\""`;
-
 function makeCase(input: {
   id: string;
   category: string;
@@ -62,13 +60,28 @@ function makeCase(input: {
   const notes = input.notes ?? [];
   const errorCase = input.expected !== "valid";
   const baseNotes = errorCase ? [...notes, ERR_NOTE] : [...notes];
+  const field = (name: string): string => {
+    const value = input.packet.match(
+      new RegExp(`(?:^|\\|)${name}=([^|]*)`),
+    )?.[1];
+    if (value === undefined) {
+      throw new Error(`makeCase ${input.id}: missing ${name}= in packet`);
+    }
+    return value;
+  };
+  const from = field("f");
+  const to = field("t");
+  const packetId = field("id");
+  const priority = field("p");
+  const replyOk = `reply_ok="@H=1|f=${to}|t=${from}|id=${packetId}|op=OK|p=${priority}|m=min|d=m>m"`;
+  const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${packetId}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""`;
   return {
     id: input.id,
     category: input.category,
     expected: input.expected,
     packet: input.packet.replace(
       "out=mw_line:OK|ERR",
-      `out=mw_line:OK|ERR|${REPLY_FIELD}`,
+      `out=mw_line:OK|ERR|${replyOk}|${replyErr}`,
     ),
     instruction: instruction(baseNotes),
     rationale: input.rationale,

@@ -49,21 +49,23 @@ def assert_error(test: unittest.TestCase, text: str, code: str):
     return result
 
 
-REPLY_TEMPLATE = (
-    r'OK:@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m;'
-    r'ERR:@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|'
+REPLY_OK = r'@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m'
+REPLY_ERR = (
+    r'@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|'
     r'err=<CODE>|msg=\"<MSG>\"'
 )
 
 
 class TestV130Reply(unittest.TestCase):
-    def test_reply_parses_without_unknown_and_keeps_canonical_order(self):
+    def test_reply_fields_parse_without_unknown_and_keep_canonical_order(self):
         for direction in ("h>m", "m>m", "m>h"):
             with self.subTest(direction=direction):
                 result = parse(
                     hdr(direction=direction)
-                    + '|goal=g|out=mw_line:OK|ERR|reply="'
-                    + REPLY_TEMPLATE
+                    + '|goal=g|out=mw_line:OK|ERR|reply_err="'
+                    + REPLY_ERR
+                    + '"|reply_ok="'
+                    + REPLY_OK
                     + '"'
                 )
                 self.assertTrue(result.ok, result.errors)
@@ -74,25 +76,38 @@ class TestV130Reply(unittest.TestCase):
                 )
                 assert result.packet is not None
                 self.assertEqual(
-                    result.packet.fields["reply"],
-                    REPLY_TEMPLATE.replace('\\"', '"'),
+                    result.packet.fields["reply_ok"],
+                    REPLY_OK.replace('\\"', '"'),
+                )
+                self.assertEqual(
+                    result.packet.fields["reply_err"],
+                    REPLY_ERR.replace('\\"', '"'),
                 )
                 formatted = serialize(result.packet)
-                self.assertIn('|reply="' + REPLY_TEMPLATE + '"', formatted)
+                self.assertIn('|reply_ok="' + REPLY_OK + '"', formatted)
+                self.assertIn('|reply_err="' + REPLY_ERR + '"', formatted)
                 self.assertGreater(
-                    formatted.index("|reply="), formatted.index("|out=")
+                    formatted.index("|reply_ok="), formatted.index("|out=")
                 )
-                self.assertIn("reply", KNOWN_KEYS)
+                self.assertGreater(
+                    formatted.index("|reply_err="), formatted.index("|reply_ok=")
+                )
+                self.assertIn("reply_ok", KNOWN_KEYS)
+                self.assertIn("reply_err", KNOWN_KEYS)
                 order = list(CANONICAL_FIELD_ORDER)
-                self.assertEqual(order.index("reply"), order.index("out") + 1)
+                self.assertEqual(order.index("reply_ok"), order.index("out") + 1)
+                self.assertEqual(order.index("reply_err"), order.index("reply_ok") + 1)
+                self.assertNotIn("reply", order)
+                self.assertNotIn("reply", KNOWN_KEYS)
 
     def test_reply_unclosed_quote_is_e_parse(self):
-        assert_error(
-            self,
-            hdr() + '|goal=g|out=mw_line:OK|ERR|reply="OK:@H=1|f=<t>',
-            "E_PARSE",
-        )
-
+        for field in ("reply_ok", "reply_err"):
+            with self.subTest(field=field):
+                assert_error(
+                    self,
+                    hdr() + '|goal=g|out=mw_line:OK|ERR|' + field + '="OK:@H=1|f=<t>',
+                    "E_PARSE",
+                )
 
 class TestV131ToneLang(unittest.TestCase):
     def test_tone_and_lang_valid_in_all_directions(self):

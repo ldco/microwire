@@ -54,21 +54,41 @@ test("generator: fixed set is deterministic and metadata is well-formed", () => 
   assert.ok(BENCH_SYSTEM_PROMPT.length > 0);
 });
 
-const EXPECTED_REPLY_FIELD =
-  'reply="OK:@H=1|f=<t>|t=<f>|id=<id>|op=OK|p=<p>|m=min|d=m>m;ERR:@H=1|f=<t>|t=<f>|id=<id>|op=ERR|p=<p>|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""';
+function packetField(packet: string, name: string): string {
+  const value = packet.match(new RegExp(`(?:^|\\|)${name}=([^|]*)`))?.[1];
+  if (value === undefined) {
+    throw new Error(`missing ${name}= in packet`);
+  }
+  return value;
+}
 
-test("generator: protocol packets carry the answer contract in-language", () => {
+test("generator: protocol packets carry concrete reply_ok/reply_err templates", () => {
   const cases = generateCases();
   assert.equal(cases.length, 15);
   for (const item of cases) {
+    const from = packetField(item.packet, "f");
+    const to = packetField(item.packet, "t");
+    const id = packetField(item.packet, "id");
+    const priority = packetField(item.packet, "p");
+    const replyOk = `reply_ok="@H=1|f=${to}|t=${from}|id=${id}|op=OK|p=${priority}|m=min|d=m>m"`;
+    const replyErr = `reply_err="@H=1|f=${to}|t=${from}|id=${id}|op=ERR|p=${priority}|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""`;
     assert.ok(
-      item.packet.includes(`out=mw_line:OK|ERR|${EXPECTED_REPLY_FIELD}`),
-      `${item.id} missing reply= after out=mw_line:OK|ERR`,
+      item.packet.includes(`out=mw_line:OK|ERR|${replyOk}|${replyErr}`),
+      `${item.id} missing concrete reply_ok=/reply_err= after out=mw_line:OK|ERR`,
     );
     assert.equal(
-      (item.packet.match(/reply=/g) ?? []).length,
+      (item.packet.match(/reply_ok=/g) ?? []).length,
       1,
-      `${item.id} duplicates reply=`,
+      `${item.id} duplicate reply_ok=`,
+    );
+    assert.equal(
+      (item.packet.match(/reply_err=/g) ?? []).length,
+      1,
+      `${item.id} duplicate reply_err=`,
+    );
+    assert.ok(
+      !/(?:^|\|)reply=/.test(item.packet) && !item.packet.includes('reply="'),
+      `${item.id} still carries old reply=`,
     );
     assert.ok(
       item.packet.includes("on_invalid=return_ERR_only"),
@@ -103,6 +123,19 @@ test("generator: protocol packets carry the answer contract in-language", () => 
         `${item.id} missing goal=validate_packet`,
       );
     }
+  }
+
+  assert.ok(
+    byId(cases, "spec_exemplar_valid").packet.includes(
+      '|reply_ok="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=OK|p=3|m=min|d=m>m"|reply_err="@H=1|f=coder|t=arch|id=mw_v121_spec_check_1|op=ERR|p=3|m=min|d=m>m|err=<CODE>|msg=\\"<MSG>\\""',
+    ),
+    "spec_exemplar_valid concrete reply templates mismatch",
+  );
+  for (const item of cases) {
+    assert.ok(
+      !item.packet.includes(';ERR:@H='),
+      `${item.id} carries old OK:/ERR: branch format`,
+    );
   }
 
   const byCase = (id: string) => byId(cases, id);
@@ -142,8 +175,10 @@ test("generator: protocol packets carry the answer contract in-language", () => 
 
   for (const item of [...generateCodeCases(), ...generateTextCases()]) {
     assert.ok(
-      !item.packet.includes("reply="),
-      `${item.id} must not carry reply=`,
+      !item.packet.includes("reply=") &&
+        !item.packet.includes("reply_ok=") &&
+        !item.packet.includes("reply_err="),
+      `${item.id} must not carry reply fields`,
     );
   }
 });
