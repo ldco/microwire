@@ -171,10 +171,59 @@ Explain-Microwire prompt shown on the landing hero: one packet, 10 answer locale
 
 ### Status
 
-**Released spec: MW v1.2.1.** MW v1.3.0 is an unreleased draft in preparation: its release gate
-is defined in `bench/openrouter/gates.v130.json` and stays red until the thresholds are met on
-raw packets; 1.3.0 ships only after that. The last full release-gate run (18.12.2026,
-`--prompt core` + `packet`, 12 models) was FAIL with 8 blockers; the gate remains red.
+**Released spec: MW v1.2.1.** MW v1.3.0 is an unreleased draft; its release gate is
+`bench/openrouter/gates.v130.json` and stays red until its thresholds are met on raw packets
+(`--prompt core` = `docs/CORE.md` + one raw packet, no wrapper).
+
+Gate design: 12 models in two tiers (tier1 — 6, tier2 — 6), 22 cases — 15 `protocol`
+(validate a packet, answer `reply_ok`/`reply_err` or `op=ERR`), 3 `code`
+(`out=code_only:ts_module`, type-checked with `tsc`), 4 `text` (`out=text:sections`, section
+lines only), 2 runs per case → 528 requests. Tier1 thresholds: all pass ≥ 0.95, `err_exact`
+1.0, leaks 0, invented 0, unverified tags ≥ 0.95, `tsc_pass` 1.0; code pass 1.0; text pass
+0.95. Tier2: pass ≥ 0.8, `err_exact` ≥ 0.85, leaks/inventions ≤ 0.05, tags ≥ 0.85, `tsc` ≥ 0.85.
+
+Latest gate run (19.12.2026, `--prompt core`, cheap roster): **FAIL** — tier1 `protocol`
+pass 0.922 (`err_exact` 0.958), `code` 0.556, `text` 0.646. The run is not a clean
+measurement: 118 of 528 requests were rejected by OpenRouter with HTTP 402 (credit hold for
+`max_tokens × completion price` on in-flight requests); balance at the end $0.21. Per-model
+tier1: `openai/gpt-6.1-terra` 1.00 (44/44); `deepseek/deepseek-v4.1-flash` 0.91;
+`openai/gpt-6-luna-pro` 0.89; `qwen/qwen3.7-plus` 0.84; `moonshotai/kimi-k3.1-pro` 0.73
+(9/44 — HTTP 402); `z-ai/glm-5.3` 0.57 (16 empty responses: reasoning consumes `max_tokens`).
+
+Draft changes driven by the runs:
+- `docs/CORE.md` ROLE dispatch: validate ONLY packets carrying `reply_ok=` / `reply_err=` /
+  `out=mw_line:OK|ERR`; otherwise execute `goal` per `out=`/`must=`/`no=`. Effect: tier1
+  `protocol` 0.483 → 0.922, `text` 0 → 0.854, `CODE_ONLY` findings 192 → 49, unexpected
+  `ERR` 24 → 3, `TAG_UNVERIFIED` 10 → 0.
+- `docs/CORE.md` EXEC block: raw field splitting (a splitter returns top-level segments
+  unchanged; doubled quotes are not unescaped there), text without invented numbers or
+  causes, `tag_if` immediately after each unverified mention, validation edge cases
+  (`only_input_data` with `@tbl`, quoted table cells), `code_only:ts_module` must compile
+  under `tsc --noEmit --strict`.
+- `bench/openrouter`: per-model `"reasoning": "default"` override (`GateConfig.modelReasoning`,
+  `reasoningByModel`, CLI wiring, tests) for endpoints that reject `reasoning: false`.
+- Cheaper roster: removed `claude-sonnet-5.5` ($2/$10 per 1M), `gemini-4-hydrogen`
+  ($1.5/$7.5), `gemini-3.8-flash` ($0.825/$4.125); added `gpt-6-luna-pro`, `qwen3.7-plus`,
+  `glm-5.3-flash`. Estimated full-run cost ~$0.58 vs ~$2.1.
+
+What the gate shows about models:
+1. LLMs normalise literals instead of preserving them: unescaping doubled quotes in a
+   splitter (`deepseek`, `glm-5.3`), stripping quotes (`sum="ok"` → `sum=ok`, `qwen3.7-plus`),
+   repairing an invalid packet instead of answering `op=ERR` (`kimi`, `luna-pro`, `deepseek`).
+   Literal semantics must be anchored with examples.
+2. Reasoning-mandatory models (`glm-5.3`, `sonnet`, `gemini-4-hydrogen`) spend `max_tokens` on
+   reasoning: empty responses at 1600–2000 tokens; at 8000 tokens `glm-5.3` burned 170k
+   completion tokens in a single run.
+3. OpenRouter holds `max_tokens × completion price` per in-flight request; with balance below
+   ~3× run cost and large `max_tokens`, the provider replies HTTP 402 (73 and 118 of 528 in
+   two runs; $4.54 spent across two runs on 19.12).
+4. Cost is not accuracy: `gpt-6.1-terra` — 1.00 at ~$0.18/run; `glm-5.3` — 0.57 at ~$0.12/run.
+   `err_exact = 1.0` across 6 heterogeneous models is a ceiling: models score 0.84–1.00, and
+   one model below the line fails the tier.
+
+Next: top up OpenRouter, drop `glm-5.3` from tier1, reconcile the exactness thresholds
+(100% is not reachable across heterogeneous models), one clean run → tag MW v1.3.0;
+then ROADMAP: live test mode.
 
 ---
 
@@ -216,10 +265,27 @@ Explain-Microwire prompt shown on the landing hero: один пакет, 10 яз
 `ctx_id=` — на `contextId`; JSON-RPC, Agent Card, streaming/push отсутствуют.
 
 Состав репозитория — как в английской части; движок `microwire/` (Python, stdlib), тесты
-`tests/`, примеры `examples/`, бенч и гейт v1.3.0 — `bench/openrouter/`. Статус: **выпущена 1.2.1**;
-1.3.0 — черновик, гейт `bench/openrouter/gates.v130.json` красный, пока пороги не взяты на
-сыром пакете. Последний полный прогон релизного гейта (18.12.2026, `--prompt core` + `packet`,
-12 моделей) — FAIL, 8 блокеров; гейт остаётся красным.
+`tests/`, примеры `examples/`, бенч и гейт v1.3.0 — `bench/openrouter/`. Статус: **выпущена
+1.2.1**; 1.3.0 — черновик, гейт `bench/openrouter/gates.v130.json` красный, пока пороги не
+взяты на сыром пакете. Устройство гейта: 12 моделей (tier1 — 6, tier2 — 6), 22 кейса
+(15 protocol, 3 code `out=code_only:ts_module` с проверкой `tsc`, 4 text), 2 прогона на кейс
+→ 528 запросов; порог tier1: pass ≥ 0.95, `err_exact` 1.0, утечки 0, выдумки 0, теги ≥ 0.95,
+`tsc` 1.0; tier2 — мягче. Последний прогон (19.12.2026, дешёвый состав): FAIL — protocol
+0.922 (`err_exact` 0.958), code 0.556, text 0.646; 118 из 528 запросов отбиты OpenRouter с
+HTTP 402 (резерв `max_tokens × цена`), баланс на конце $0.21; по моделям tier1: terra 1.00
+(44/44), deepseek 0.91, luna-pro 0.89, qwen3.7-plus 0.84, kimi 0.73 (9/44 — 402), glm-5.3
+0.57 (16 пустых — reasoning съедает лимит). Что дал прогон: (1) ROLE-диспетчер в CORE —
+валидировать только пакеты с `reply_ok`/`reply_err`/`out=mw_line:OK|ERR`, иначе исполнять
+`goal`: protocol 0.483 → 0.922, text 0 → 0.854, CODE_ONLY 192 → 49; (2) EXEC-блок CORE —
+сырые сегменты сплиттера, цифры и причины только из пакета, тег у каждого упоминания, края
+валидации, `tsc --strict`; (3) per-model `reasoning: default` в bench; (4) дешёвый состав:
+убраны sonnet-5.5, gemini-4-hydrogen, gemini-3.8-flash, добавлены gpt-6-luna-pro,
+qwen3.7-plus, glm-5.3-flash — прогон ~$0.58 вместо ~$2.1. Наблюдения: LLM нормализуют
+литералы (снимают кавычки, разэкранируют `""`) вместо буквального чтения; reasoning-модели
+дают пустые ответы при лимите 1600–2000; OpenRouter резервирует `max_tokens × цена` за
+in-flight — при балансе меньше ~3× цены прогона идёт шквал 402. Дальше: пополнить
+OpenRouter, убрать glm-5.3 из tier1, сверить пороги точности (100% на разнородных моделях
+не достигается), один чистый прогон → тег 1.3.0; затем по ROADMAP — живой тест-режим.
 
 ## License / Лицензия
 
