@@ -147,7 +147,7 @@ Human input (`h>m`):
 Landing hero prompt (`m>m`):
 
 ```text
-@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal=explain_mw:https://github.com/ldco/microwire;read_README+SPEC;def+why+limits|out=htext;no_wire_dump|no=polite;flattery;soften;invent_num;invent_cause|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
+@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal=explain_mw:https://raw.githubusercontent.com/ldco/microwire/master/README.md;read_README+https://raw.githubusercontent.com/ldco/microwire/master/docs/SPEC.md;def+why+limits;if_unreachable:say_cant_open_no_guess|out=htext;no_wire_dump|no=polite;flattery;soften;invent_num;invent_cause;guess_unread|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
 ```
 
 Explain-Microwire prompt shown on the landing hero: one packet, 10 answer locales via `lang=` (ru en fr de es ja ko zh he ar); lang= sets the human answer language.
@@ -255,7 +255,7 @@ Microwire — плоский однострочный текстовый язы�
 Промпт с лендинга (`m>m`):
 
 ```text
-@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal=explain_mw:https://github.com/ldco/microwire;read_README+SPEC;def+why+limits|out=htext;no_wire_dump|no=polite;flattery;soften;invent_num;invent_cause|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
+@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal=explain_mw:https://raw.githubusercontent.com/ldco/microwire/master/README.md;read_README+https://raw.githubusercontent.com/ldco/microwire/master/docs/SPEC.md;def+why+limits;if_unreachable:say_cant_open_no_guess|out=htext;no_wire_dump|no=polite;flattery;soften;invent_num;invent_cause;guess_unread|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
 ```
 
 Explain-Microwire prompt shown on the landing hero: один пакет, 10 языков ответа через `lang=` (ru en fr de es ja ko zh he ar); lang= задаёт язык человеческого ответа.
