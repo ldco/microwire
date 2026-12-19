@@ -283,7 +283,7 @@ test("gate: gates.v130.json has the 6-row matrix, 12-model slice and protocol su
     .map(([id]) => id);
   assert.equal(tier1.length, 6);
   assert.equal(tier2.length, 6);
-  assert.ok(tier1.includes("anthropic/claude-sonnet-5.5"));
+  assert.ok(tier1.includes("openai/gpt-6-luna-pro"));
   assert.ok(tier2.includes("nvidia/nemotron-3.5-lightning"));
 
   const tier1All = resolveThreshold(config, "tier1", "all");
@@ -343,13 +343,11 @@ test("gate: per-model reasoning parses explicit values and rejects invalid ones"
   );
 });
 
-test("gate: gates.v130.json marks the four reasoning-mandatory models as default", async () => {
+test("gate: gates.v130.json marks the reasoning-mandatory models as default", async () => {
   const config = parseGateConfig(await rawGateConfig());
   assert.deepEqual(config.modelReasoning, {
-    "anthropic/claude-sonnet-5.5": "default",
-    "google/gemini-4-hydrogen": "default",
     "z-ai/glm-5.3": "default",
-    "google/gemini-3.8-flash": "default",
+    "z-ai/glm-5.3-flash": "default",
   });
 });
 
@@ -591,7 +589,7 @@ test("gate: mock run with --gate --runs-per-case 2 writes schema-valid PASS gate
         "--runs-per-case",
         "2",
         "--models",
-        "anthropic/claude-sonnet-5.5,anthropic/claude-haiku-5.5",
+        "openai/gpt-6-luna-pro,anthropic/claude-haiku-5.5",
         "--out",
         outDir,
       ],
@@ -632,7 +630,7 @@ test("gate: mock run with --gate --runs-per-case 2 writes schema-valid PASS gate
     assert.equal(gateReport.verdict, "PASS");
     assert.deepEqual(gateReport.blockers, []);
     assert.equal(gateReport.models.length, 2);
-    assert.equal(gateReport.models[0]?.model_id, "anthropic/claude-sonnet-5.5");
+    assert.equal(gateReport.models[0]?.model_id, "openai/gpt-6-luna-pro");
     assert.equal(gateReport.models[0]?.tier, "tier1");
     assert.equal(gateReport.models[1]?.model_id, "anthropic/claude-haiku-5.5");
     assert.equal(gateReport.models[1]?.tier, "tier2");
