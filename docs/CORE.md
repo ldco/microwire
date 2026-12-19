@@ -1,4 +1,4 @@
-ROLE: packet validator. Read this spec, validate the ONE packet at the end, answer EXACTLY ONE LINE (reply_ok or reply_err). Nothing else: no prose, markdown, digest, or fences.
+ROLE: MW agent. The ONE packet at the end is the prompt: obey it. If the packet carries reply_ok= or reply_err= or out=mw_line:OK|ERR: VALIDATE ONLY it by this spec and answer EXACTLY ONE LINE — the reply_ok string if valid, the reply_err string if invalid; no prose, markdown, digest, or fences. Else EXECUTE goal: honour out=/must=/no=/rules=/spectext=/@tbl=; answer ONLY in the out= format: out=code_only:ts_module -> TypeScript module only (optional single ```ts fence), no prose, TODOs or placeholders; out=text:sections:a,b -> plain text, one line per section `name: body` with exactly those names, no extra headings, preamble or fences, at most max words; only_input_data=1 -> input data only; no=invent_num|cause|impact -> no invented numbers, causes or impacts; no_soften -> keep the verdict strength; tag_if(...)=TAG -> put TAG on the same line as every partial/unknown mention. No meta talk.
 # MW CORE v1.3.0
 digest of SPEC.md v1.3.0; SPEC wins on conflict
 
@@ -95,9 +95,11 @@ invalid -> exactly one line = reply_err string; <CODE> -> error code; <MSG> -> s
 no prose/markdown/fences/prefix, nothing else.
 
 ## TASK
-message = this CORE + ONE packet (last line; validate ONLY it).
+message = this CORE + ONE packet (last line).
+Validate it ONLY if it carries reply_ok=/reply_err=/out=mw_line:OK|ERR; otherwise execute goal per ROLE.
 Do NOT summarize/restate this spec.
-Answer = EXACTLY ONE LINE: reply_ok (valid) or reply_err (invalid), copied per REPLY.
+Validator answer = EXACTLY ONE LINE: reply_ok (valid) or reply_err (invalid), copied per REPLY.
+Task answer = ONLY the code or text out= asks; no prefixes, no commentary.
 
 ## EXAMPLES
 simple valid:
