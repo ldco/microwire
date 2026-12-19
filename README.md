@@ -23,8 +23,7 @@ answered with `op=ERR` only: no partial parse, no heroic guessing.
 
 Canon: [`docs/SPEC.md`](docs/SPEC.md) · version string in `VERSION` and `microwire/types.py`.
 **Released spec: 1.2.1. 1.3.0 is the draft in release preparation** — not released; it ships only
-when the release gate passes on raw packets. Draft packets use `spec_ver=1.3.0`; `spec_ver=1.2.1`
-stays accepted.
+when the release gate passes on raw packets. Draft packets use `spec_ver=1.3.0` (the field is optional; any other value → `E_SCHEMA`).
 
 ### Header
 
@@ -58,7 +57,7 @@ recommended by the author; `in=` is required with top-level `only_input_data=1`,
 
 - `tone=` — response tone equalizer, allowed in `h>m`, `m>m`, `m>h`: numeric scale over the
   `ang` (anger), `irr` (irritation), `sat` (satisfaction), `frz` (frustration), `urg` (urgency)
-  axes 0..100 (same axes as the `h>m` `human=` scales); `axis:integer` comma-separated without
+  axes 0..100; `axis:integer` comma-separated without
   spaces (e.g. `ang:0,irr:0,sat:60,frz:0,urg:20`); unknown axis, duplicate axis, value outside
   0..100, empty value or spaces → `E_SCHEMA`.
 - `lang=` — language of the human answer, allowed in `h>m`, `m>m`, `m>h`: ISO 639-1, exactly
@@ -148,10 +147,10 @@ Human input (`h>m`):
 Landing hero prompt (`m>m`):
 
 ```text
-@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal="Open https://github.com/ldco/microwire, read the README and docs/SPEC.md, then explain Microwire to a human who has never heard of it: what problem it solves, how one flat packet is built, why the wire is strict and ASCII-only, and what the op=ERR contract guarantees. Be rude and mocking: talk down to the reader, sneer at yet another protocol, no politeness, no flattery, no praise for the project"|out="plain text only; no wire dump; answer in the language from lang="|no=polite;flattery;soften;invent_num;invent_cause;wire_dump|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
+@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal=explain_mw:https://github.com/ldco/microwire;read_README+SPEC;def+why+limits|out=htext;no_wire_dump|no=polite;flattery;soften;invent_num;invent_cause|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
 ```
 
-Explain-Microwire prompt shown on the landing hero: one packet, 10 answer locales via language= (ru en fr de es ja ko zh he ar); lang= sets the human answer language.
+Explain-Microwire prompt shown on the landing hero: one packet, 10 answer locales via `lang=` (ru en fr de es ja ko zh he ar); lang= sets the human answer language.
 
 ### Repository
 
@@ -192,13 +191,11 @@ Microwire — плоский однострочный текстовый язы�
 
 Канон: [`docs/SPEC.md`](docs/SPEC.md) · строка версии — в `VERSION` и `microwire/types.py`.
 Выпущенная спецификация — **1.2.1**; **1.3.0** — черновик в подготовке к релизу (не выпущена,
-выйдет после гейта на сыром пакете); в черновике `spec_ver=1.3.0`, `spec_ver=1.2.1` ещё
-принимается.
+выйдет после гейта на сыром пакете); в черновике `spec_ver=1.3.0` (поле опционально; любое иное значение → `E_SCHEMA`).
 
 Заголовок, синтаксис, поля, таблицы, дельты и коды ошибок — как в английской части: одна
 строка без переносов; разделители `| = ; , //`; кавычки `"...": единственное экранирование — удвоение "" (→ "), бэкслэш — обычный символ; | вне кавычек всегда разделитель (единственное исключение — внутри enum(...))`; `tone=` и `lang=` разрешены в `h>m`, `m>m`, `m>h`
-(`tone=` — числовая шкала-эквалайзер по осям `ang`, `irr`, `sat`, `frz`, `urg` 0..100, нотация
-как у `human=`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
+(`tone=` — числовая шкала-эквалайзер по осям `ang`, `irr`, `sat`, `frz`, `urg` 0..100, нотация `ось:число`; незнакомая ось/дубль/вне 0..100 → `E_SCHEMA`; `lang=` — ISO 639-1, две
 строчные латинские буквы); `reply_ok=`/`reply_err=` — готовые ответные MW-пакеты в кавычках (валидный/невалидный вход, в `reply_err=` плейсхолдеры `<CODE>` и `<MSG>`), любое направление, незакрытая кавычка → `E_PARSE`; `rules=` — свод правил исполнения в code-like нотации (`условие -> E_КОД` через `;`) в кавычках, любое направление, незакрытая кавычка → `E_PARSE`;
 `read=`/`quote=`/`sig=` — только в `h>m`.
 `quote=` — замаскированная цитата человека, допустима в h>m; машинные направления — только ASCII.
@@ -209,10 +206,10 @@ Microwire — плоский однострочный текстовый язы�
 Промпт с лендинга (`m>m`):
 
 ```text
-@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal="Open https://github.com/ldco/microwire, read the README and docs/SPEC.md, then explain Microwire to a human who has never heard of it: what problem it solves, how one flat packet is built, why the wire is strict and ASCII-only, and what the op=ERR contract guarantees. Be rude and mocking: talk down to the reader, sneer at yet another protocol, no politeness, no flattery, no praise for the project"|out="plain text only; no wire dump; answer in the language from lang="|no=polite;flattery;soften;invent_num;invent_cause;wire_dump|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
+@H=1|f=u|t=agent|id=mw-explain-github|op=TASK|p=2|m=std|d=m>m|spec_ver=1.3.0|goal=explain_mw:https://github.com/ldco/microwire;read_README+SPEC;def+why+limits|out=htext;no_wire_dump|no=polite;flattery;soften;invent_num;invent_cause|max=350t|tone=ang:45,irr:65,sat:10,frz:15,urg:30|lang=ru
 ```
 
-Explain-Microwire prompt shown on the landing hero: один пакет, 10 языков ответа через language= (ru en fr de es ja ko zh he ar); lang= задаёт язык человеческого ответа.
+Explain-Microwire prompt shown on the landing hero: один пакет, 10 языков ответа через `lang=` (ru en fr de es ja ko zh he ar); lang= задаёт язык человеческого ответа.
 
 Совместимость с [A2A](https://a2a-protocol.org/latest/) — на уровне payload/статуса, не
 реализация транспорта: пакет едет в `TextPart`, `op=` маппится на состояние Task, `ctx=`/
