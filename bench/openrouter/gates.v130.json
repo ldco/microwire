@@ -64,15 +64,15 @@
     }
   ],
   "models": [
-    { "model_id": "anthropic/claude-sonnet-5.5", "tier": "tier1" },
+    { "model_id": "anthropic/claude-sonnet-5.5", "tier": "tier1", "reasoning": "default" },
     { "model_id": "openai/gpt-6.1-terra", "tier": "tier1" },
-    { "model_id": "google/gemini-4-hydrogen", "tier": "tier1" },
+    { "model_id": "google/gemini-4-hydrogen", "tier": "tier1", "reasoning": "default" },
     { "model_id": "deepseek/deepseek-v4.1-flash", "tier": "tier1" },
-    { "model_id": "z-ai/glm-5.3", "tier": "tier1" },
+    { "model_id": "z-ai/glm-5.3", "tier": "tier1", "reasoning": "default" },
     { "model_id": "moonshotai/kimi-k3.1-pro", "tier": "tier1" },
     { "model_id": "anthropic/claude-haiku-5.5", "tier": "tier2" },
     { "model_id": "openai/gpt-6-luna", "tier": "tier2" },
-    { "model_id": "google/gemini-3.8-flash", "tier": "tier2" },
+    { "model_id": "google/gemini-3.8-flash", "tier": "tier2", "reasoning": "default" },
     { "model_id": "qwen/qwen3.8-flash", "tier": "tier2" },
     { "model_id": "xiaomi/mimo-v2.6-flash", "tier": "tier2" },
     { "model_id": "nvidia/nemotron-3.5-lightning", "tier": "tier2" }

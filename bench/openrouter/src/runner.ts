@@ -748,6 +748,8 @@ export interface LiveProviderOptions {
    * and leaves the provider's reasoning behaviour untouched.
    */
   readonly reasoning?: "off" | "default";
+  /** Per-model reasoning override; falls back to `reasoning` when absent. */
+  readonly reasoningByModel?: Readonly<Record<string, "off" | "default">>;
 }
 
 function realSleep(ms: number): Promise<void> {
@@ -941,6 +943,7 @@ export function createLiveProvider(options: LiveProviderOptions): Provider {
   const now = options.now ?? (() => Date.now());
   const freeRpm = options.freeRpm ?? DEFAULT_FREE_RPM;
   const reasoning = options.reasoning ?? "default";
+  const reasoningByModel = options.reasoningByModel;
 
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new Error("maxAttempts must be a positive integer");
@@ -1050,13 +1053,14 @@ export function createLiveProvider(options: LiveProviderOptions): Provider {
             { role: "system", content: request.systemPrompt },
             { role: "user", content: request.prompt },
           ];
+    const effective = reasoningByModel?.[request.model] ?? reasoning;
     const body = {
       model: request.model,
       messages,
       temperature: request.temperature,
       max_tokens: request.maxTokens,
       usage: { include: true },
-      ...(reasoning === "off" ? { reasoning: { enabled: false } } : {}),
+      ...(effective === "off" ? { reasoning: { enabled: false } } : {}),
     };
     const isFreeModel = request.model.toLowerCase().includes(":free");
     let attempt = 0;

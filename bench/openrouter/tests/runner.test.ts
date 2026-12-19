@@ -536,3 +536,38 @@ test("runner: --reasoning off sends reasoning.enabled=false, default omits it", 
   await defaultProvider.complete(request);
   assert.equal(Object.hasOwn(bodies[1] ?? {}, "reasoning"), false);
 });
+
+test("runner: reasoningByModel overrides reasoning per model", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fakeFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "@H=1|f=coder|t=arch|id=x|op=OK|p=2|m=std|d=m>m|sum=\"ok\"" }, finish_reason: "stop" }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as typeof fetch;
+  const item = byId(generateCases(), "tbl_row_col_mismatch");
+  const base = {
+    case: item,
+    systemPrompt: "sys",
+    prompt: "user",
+    maxTokens: 400,
+    temperature: 0,
+  };
+
+  const provider = createLiveProvider({
+    apiKey: "k",
+    fetchImpl: fakeFetch,
+    timeoutMs: 500,
+    maxAttempts: 1,
+    reasoning: "off",
+    reasoningByModel: { "live/keep": "default" },
+  });
+  await provider.complete({ ...base, model: "live/keep" });
+  assert.equal(Object.hasOwn(bodies[0] ?? {}, "reasoning"), false);
+
+  await provider.complete({ ...base, model: "live/plain" });
+  assert.deepEqual(bodies[1]?.["reasoning"], { enabled: false });
+});

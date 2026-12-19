@@ -159,6 +159,7 @@ Flags and files:
   - the fixed 12-model slice with explicit tiers (`tier1`: 6 models,
     `tier2`: 6 models). Every model in a `--gate` run must have a tier in the
     config; a model without a tier is a usage error (exit 2), never guessed;
+  - a model entry in `models[]` may set `"reasoning": "default"` (or `"off"`) to override the CLI `--reasoning` mode for that model;
   - optional `case_suites` mapping `caseId -> code|text|protocol`; cases not
     listed default to `protocol`. The 15 protocol cases map to `protocol` and
     the three code-suite cases (`c_code_parse_quotes`, `c_code_deltas_immutable`,

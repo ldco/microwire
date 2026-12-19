@@ -59,6 +59,7 @@ export interface GateConfig {
   readonly gate_id: string;
   readonly thresholds: readonly GateThreshold[];
   readonly modelTiers: Readonly<Record<string, GateTier>>;
+  readonly modelReasoning: Record<string, "off" | "default">;
   readonly caseSuites: Readonly<Record<string, CaseSuite>>;
 }
 
@@ -223,6 +224,7 @@ export function parseGateConfig(value: unknown): GateConfig {
     throw new GateConfigError("models[] must be a non-empty array");
   }
   const modelTiers: Record<string, GateTier> = {};
+  const modelReasoning: Record<string, "off" | "default"> = {};
   for (const [index, raw] of value["models"].entries()) {
     const where = `models[${index}]`;
     if (!isRecord(raw)) {
@@ -237,6 +239,15 @@ export function parseGateConfig(value: unknown): GateConfig {
     }
     if (modelTiers[modelId] !== undefined) {
       throw new GateConfigError(`duplicate model_id "${modelId}" in gate config`);
+    }
+    const reasoning = raw["reasoning"];
+    if (reasoning !== undefined) {
+      if (reasoning !== "off" && reasoning !== "default") {
+        throw new GateConfigError(
+          `${where}.reasoning must be "off" or "default"`,
+        );
+      }
+      modelReasoning[modelId] = reasoning;
     }
     modelTiers[modelId] = raw["tier"];
   }
@@ -261,6 +272,7 @@ export function parseGateConfig(value: unknown): GateConfig {
     gate_id: gateId,
     thresholds,
     modelTiers,
+    modelReasoning,
     caseSuites,
   };
 }

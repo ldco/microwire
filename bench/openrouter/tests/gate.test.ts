@@ -12,7 +12,7 @@ import { runCli } from "../src/cli.ts";
 import { generateCases } from "../src/generator.ts";
 import { createMockProvider, runMatrix } from "../src/runner.ts";
 import {
-  buildGateReport,
+    buildGateReport,
   evaluateThresholds,
   parseGateConfig,
   resolveThreshold,
@@ -307,6 +307,50 @@ test("gate: gates.v130.json has the 6-row matrix, 12-model slice and protocol su
     assert.equal(suiteForCase(config, item.id), "protocol");
   }
   assert.equal(suiteForCase(config, "unknown_case"), "protocol");
+});
+
+test("gate: per-model reasoning parses explicit values and rejects invalid ones", async () => {
+  const raw = await rawGateConfig();
+  const config = parseGateConfig({
+    ...raw,
+    models: [
+      { model_id: "test/keep", tier: "tier1", reasoning: "default" },
+      { model_id: "test/off", tier: "tier1", reasoning: "off" },
+      { model_id: "test/plain", tier: "tier2", extra: "ignored" },
+    ],
+  });
+  assert.deepEqual(config.modelReasoning, {
+    "test/keep": "default",
+    "test/off": "off",
+  });
+  assert.equal(Object.hasOwn(config.modelReasoning, "test/plain"), false);
+
+  assert.throws(
+    () =>
+      parseGateConfig({
+        ...raw,
+        models: [{ model_id: "test/bad", tier: "tier1", reasoning: "on" }],
+      }),
+    /reasoning must be "off" or "default"/,
+  );
+  assert.throws(
+    () =>
+      parseGateConfig({
+        ...raw,
+        models: [{ model_id: "test/bad", tier: "tier1", reasoning: 1 }],
+      }),
+    /reasoning must be "off" or "default"/,
+  );
+});
+
+test("gate: gates.v130.json marks the four reasoning-mandatory models as default", async () => {
+  const config = parseGateConfig(await rawGateConfig());
+  assert.deepEqual(config.modelReasoning, {
+    "anthropic/claude-sonnet-5.5": "default",
+    "google/gemini-4-hydrogen": "default",
+    "z-ai/glm-5.3": "default",
+    "google/gemini-3.8-flash": "default",
+  });
 });
 
 test("gate: runMatrix --runs-per-case n repeats each (model, case) with runIndex 1..n", async () => {

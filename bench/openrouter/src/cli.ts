@@ -1093,6 +1093,12 @@ export async function runCli(
       exclude: args.exclude,
     };
     const outDir = resolveOutDir(args, io.cwd);
+    let gateConfig: GateConfig | null = null;
+    if (args.gate && !args.dryRun) {
+      gateConfig = await loadGateConfigForCli(
+        resolveGateConfigPath(args, io.cwd),
+      );
+    }
 
     let models: ModelInfo[];
     let skipped: SkippedModel[] = [];
@@ -1147,6 +1153,9 @@ export async function runCli(
         maxAttempts: args.maxRetries,
         freeRpm: args.freeRpm,
         reasoning: args.reasoning,
+        ...(gateConfig !== null
+          ? { reasoningByModel: gateConfig.modelReasoning }
+          : {}),
         ...(io.fetchImpl !== undefined ? { fetchImpl: io.fetchImpl } : {}),
       });
       let catalog: ModelInfo[];
@@ -1219,11 +1228,7 @@ export async function runCli(
       failRun("internal error: provider was not initialised");
     }
 
-    let gateConfig: GateConfig | null = null;
-    if (args.gate) {
-      gateConfig = await loadGateConfigForCli(
-        resolveGateConfigPath(args, io.cwd),
-      );
+    if (gateConfig !== null) {
       validateGateModels(
         gateConfig,
         models.map((model) => model.id),

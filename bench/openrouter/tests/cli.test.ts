@@ -408,6 +408,116 @@ test("cli: live run with injected fetch uses env key without leaking it", async 
   }
 });
 
+test("cli: live --gate passes per-model reasoning overrides to the provider", async () => {
+  const outDir = await tempDir();
+  const configPath = path.join(outDir, "gate-config.json");
+  try {
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        thresholds: [
+          {
+            tier: "tier1",
+            suite: "all",
+            pass_min: 0.9,
+            err_exact_min: 1,
+            leak_max: 0,
+            invent_max: 0,
+            tag_min: 0.9,
+            tsc_min: 1,
+          },
+        ],
+        models: [
+          { model_id: "fake/keep", tier: "tier1", reasoning: "default" },
+          { model_id: "fake/plain", tier: "tier1" },
+        ],
+      }),
+      "utf8",
+    );
+    const bodies: Array<Record<string, unknown>> = [];
+    const fakeFetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      if (url === `${OPENROUTER_BASE_URL}/models`) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "fake/keep", name: "Keep" },
+              { id: "fake/plain", name: "Plain" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      assert.equal(url, `${OPENROUTER_BASE_URL}/chat/completions`);
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content:
+                  '@H=1|f=coder|t=arch|id=unclosed_quote|op=ERR|p=2|m=min|d=m>m|err=E_PARSE|msg="E_PARSE"',
+              },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    const stderr = linesSink();
+    const outcome = await runCli(
+      [
+        "--live",
+        "--gate",
+        "--runs-per-case",
+        "2",
+        "--reasoning",
+        "off",
+        "--gate-config",
+        configPath,
+        "--models",
+        "fake/keep,fake/plain",
+        "--cases",
+        "unclosed_quote",
+        "--out",
+        outDir,
+      ],
+      {
+        cwd: PACKAGE_DIR,
+        env: { OPENROUTER_API_KEY: "offline-dummy-credential" },
+        stdout: linesSink().write,
+        stderr: stderr.write,
+        fetchImpl: fakeFetch,
+        now: () => FIXED_NOW,
+      },
+    );
+    assert.equal(outcome.exitCode, 0);
+    assert.deepEqual(stderr.lines, []);
+    const keepBodies = bodies.filter((body) => body["model"] === "fake/keep");
+    const plainBodies = bodies.filter((body) => body["model"] === "fake/plain");
+    assert.equal(keepBodies.length, 2);
+    assert.equal(plainBodies.length, 2);
+    for (const body of keepBodies) {
+      assert.equal(Object.hasOwn(body, "reasoning"), false);
+    }
+    for (const body of plainBodies) {
+      assert.deepEqual(body["reasoning"], { enabled: false });
+    }
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
 test("cli: --prompt raw sends packet only and --system overrides system prompt", async () => {
   const rawOut = await tempDir();
   const systemOut = await tempDir();
