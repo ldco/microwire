@@ -4,8 +4,8 @@
 
 <h1 align="center">Microwire</h1>
 
-<p align="center"><b>MW v1.3.0</b> (draft — not released yet; released version: <b>1.2.1</b>) — a working language for LLMs.<br>
-Рабочий язык для LLM.<br>
+<p align="center"><b>MW v1.3.0</b> (draft — not released yet; released version: <b>1.2.1</b>) — a message contract for LLMs: the result is set in the packet.<br>
+Язык сообщений для LLM: результат задан в пакете.<br>
 Черновик 1.3.0 ещё не выпущен; выпущенная версия — 1.2.1.</p>
 
 ---
@@ -15,11 +15,19 @@
 Microwire is a flat single-line text language for LLM messages in three directions:
 `h>m` (human → machine), `m>m` (agent → agent), `m>h` (machine → human).
 
-**The packet is the prompt.** A model receives exactly one Microwire packet — no system
-prompt, no English wrapper, no explanatory instructions — reads it as code and executes it:
-`goal=` is the task, `out=` is the required output shape and language, `must=` and `no=` are
-the contract and the bans, `max=` is the response budget. A packet that breaks the rules is
-answered with `op=ERR` only: no partial parse, no heroic guessing.
+**The packet is the whole prompt, and the answer is the contract.** One Microwire packet
+carries everything: who sends to whom (`f=`, `t=`), which operator runs (`op=`), the task
+(`goal=`), the required shape and language of the answer (`out=`), what is mandatory
+(`must=`), what is banned (`no=`), the response budget (`max=`), and what to return on a
+broken input (`reply_err=`). No system prompt, no English wrapper, no explanatory
+instructions.
+
+**Predictability, not token count.** The point of Microwire is that the result is specified
+in the message and can be checked: `python3 -m microwire check` validates a packet before it
+is sent, and a packet that breaks the rules is rejected with `op=ERR` only (`E_PARSE`,
+`E_SCHEMA`, `E_MISSING`, `E_BUDGET`, `E_STALE`) — no partial parse, no heroic guessing.
+Length measurements live in [`docs/BENCH.md`](docs/BENCH.md); they are a by-product, not the
+claim.
 
 Canon: [`docs/SPEC.md`](docs/SPEC.md) · version string in `VERSION` and `microwire/types.py`.
 **Released spec: 1.2.1. 1.3.0 is the draft in release preparation** — not released; it ships only
@@ -167,7 +175,7 @@ Explain-Microwire prompt shown on the landing hero: one packet, 10 answer locale
   release gate (`gates.v130.json`, `--gate`, `--runs-per-case >= 2`). Comprehension is measured
   on the raw packet only: `--prompt raw` sends the packet text alone, with no system message and
   no wrapper.
-- `tools/bench_tokens.py` — token measurements.
+- `tools/bench_tokens.py` — token length measurements (historical; not a product claim).
 
 ### Status
 
@@ -232,11 +240,18 @@ then ROADMAP: live test mode.
 Microwire — плоский однострочный текстовый язык для сообщений LLM в трёх направлениях:
 `h>m` (человек → машина), `m>m` (агент → агент), `m>h` (машина → человек).
 
-**Пакет — это и есть промпт.** Модель получает ровно один пакет Microwire — без системного
-промпта, без английской обёртки, без пояснительных инструкций — читает его как код и
-исполняет: `goal=` — задача, `out=` — требуемый формат и язык ответа, `must=` и `no=` —
-контракт и запреты, `max=` — бюджет ответа. Нарушенный пакет отклоняется: возвращается только
-`op=ERR`, без частичного разбора и «героических догадок».
+**Пакет — это весь промпт, а ответ — контракт.** В одной строке Microwire собрано всё: кто
+отправитель и получатель (`f=`, `t=`), какой оператор (`op=`), задача (`goal=`), требуемый
+формат и язык ответа (`out=`), что обязательно (`must=`), что запрещено (`no=`), бюджет
+ответа (`max=`) и что вернуть на битый вход (`reply_err=`). Ни системного промпта, ни
+английской обёртки, ни пояснений.
+
+**Предсказуемость результата, а не экономия токенов.** Смысл Microwire в том, что результат
+задан в сообщении и его можно проверить: `python3 -m microwire check` проверяет пакет до
+отправки; нарушивший правила пакет отклоняется как `op=ERR` (`E_PARSE`, `E_SCHEMA`,
+`E_MISSING`, `E_BUDGET`, `E_STALE`) — без частичного разбора и «героических догадок».
+Замеры длины лежат в [`docs/BENCH.md`](docs/BENCH.md) — это побочный факт, не заявление
+продукта.
 
 Канон: [`docs/SPEC.md`](docs/SPEC.md) · строка версии — в `VERSION` и `microwire/types.py`.
 Выпущенная спецификация — **1.2.1**; **1.3.0** — черновик в подготовке к релизу (не выпущена,
