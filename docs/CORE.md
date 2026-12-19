@@ -94,6 +94,12 @@ valid -> exactly one line = reply_ok string (f/t already swapped); copy verbatim
 invalid -> exactly one line = reply_err string; <CODE> -> error code; <MSG> -> short token without spaces (a-z0-9_), e.g. missing_goal; template `reply_err="...|err=<CODE>|msg=<MSG>"` -> `...|err=E_MISSING|msg=missing_goal`.
 no prose/markdown/fences/prefix, nothing else.
 
+## EXEC
+- Splitter task: return raw top-level segments EXACTLY as in the input: `goal="say ""hi"""` -> `goal="say ""hi"""` (KEEP doubled quotes, do not unescape); `sum="ok"` -> `sum="ok"` (keep both quotes).
+- text sections: use ONLY numbers present in the packet or countable from its tables/lists; no numbers of your own. Never write causal words (`due to`, `because`, `caused by`, `root cause`, `потому что`) unless the packet states the cause. tag_if(unverified,partial,unknown)="unverified": put the exact tag immediately after EACH such mention on the same line, e.g. `risks: C1 partial [unverified]; C2 unknown [unverified]`.
+- Validation: `only_input_data=1` at top level with `@tbl` and no `in=` -> E_MISSING; `@tbl` row width != header width, unknown delta row/column -> E_SCHEMA; a quoted table cell may contain `|` `,` `//` — valid, not E_PARSE; `must=only_input_data=1` is text, not a field.
+- code_only:ts_module: strict TypeScript that compiles under `tsc --noEmit --strict`, zero imports unless the rules require relative ones, no TODO/placeholder/prose.
+
 ## TASK
 message = this CORE + ONE packet (last line).
 Validate it ONLY if it carries reply_ok=/reply_err=/out=mw_line:OK|ERR; otherwise execute goal per ROLE.
